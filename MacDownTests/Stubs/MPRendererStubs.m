@@ -20,6 +20,7 @@
     _markdown = @"";
     _htmlTitle = nil;
     _loading = NO;
+    _documentKind = [[MPMarkdownDocumentKind alloc] init];
 
     return self;
 }
@@ -39,6 +40,11 @@
 - (NSString *)rendererHTMLTitle:(MPRenderer *)renderer
 {
     return self.htmlTitle;
+}
+
+- (id<MPDocumentKind>)rendererDocumentKind:(MPRenderer *)renderer
+{
+    return self.documentKind;
 }
 
 @end

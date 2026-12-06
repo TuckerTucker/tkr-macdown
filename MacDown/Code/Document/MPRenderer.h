@@ -7,6 +7,7 @@
 //
 
 #import <Foundation/Foundation.h>
+@protocol MPDocumentKind;
 @protocol MPRendererDataSource;
 @protocol MPRendererDelegate;
 
@@ -43,6 +44,11 @@ typedef NS_ENUM(NSUInteger, MPCodeBlockAccessoryType)
 - (BOOL)rendererLoading;
 - (NSString *)rendererMarkdown:(MPRenderer *)renderer;
 - (NSString *)rendererHTMLTitle:(MPRenderer *)renderer;
+
+/// What the text is. A kind with a preview body draws the preview itself,
+/// and none of the Markdown pipeline (extensions, front matter, TOC,
+/// highlighting, diagrams, MathJax) applies to it.
+- (id<MPDocumentKind>)rendererDocumentKind:(MPRenderer *)renderer;
 
 @end
 

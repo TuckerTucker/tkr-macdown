@@ -73,11 +73,13 @@
                   @"MacDown documents are expected to autosave in place.");
 }
 
-- (void)testWritableTypesIsMarkdownUTI
+- (void)testWritableTypesAreTheEditableFormats
 {
+    // Each document narrows this to its own kind's type
+    // (-writableTypesForSaveOperation:, covered in MPDocumentKindTests).
     NSArray *types = [MPDocument writableTypes];
-    XCTAssertEqualObjects(types, @[@"net.daringfireball.markdown"],
-                          @"Only the markdown UTI should be writable.");
+    XCTAssertEqualObjects(types, (@[@"net.daringfireball.markdown",
+                                    @"public.json", @"public.yaml"]));
 }
 
 - (void)testWindowNibName

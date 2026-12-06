@@ -14,6 +14,7 @@
 #import "HGMarkdownHighlighter.h"
 #import "MPUtilities.h"
 #import "MPAutosaving.h"
+#import "MPDocumentKind.h"
 #import "NSColor+HTML.h"
 #import "NSDocumentController+Document.h"
 #import "NSPasteboard+Types.h"
@@ -32,6 +33,7 @@
 #import "MPPreviewSchemeHandler.h"
 #import "MPPreviewTextCount.h"
 #import "MPScrollSyncMap.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSString * const kMPDefaultAutosaveName = @"Untitled";
 
@@ -80,6 +82,27 @@ NS_INLINE NSSet *MPEditorPreferencesToObserve()
         ];
     });
     return keys;
+}
+
+/// Editing commands that write Markdown syntax. They are unavailable in a
+/// document whose kind is not Markdown, where they would corrupt the data.
+NS_INLINE NSSet<NSString *> *MPMarkdownEditingActions(void)
+{
+    static NSSet *actions = nil;
+    static dispatch_once_t token;
+    dispatch_once(&token, ^{
+        actions = [NSSet setWithArray:@[
+            @"convertToH1:", @"convertToH2:", @"convertToH3:",
+            @"convertToH4:", @"convertToH5:", @"convertToH6:",
+            @"convertToParagraph:", @"insertNewParagraph:",
+            @"toggleStrong:", @"toggleEmphasis:", @"toggleInlineCode:",
+            @"toggleStrikethrough:", @"toggleUnderline:", @"toggleHighlight:",
+            @"toggleComment:", @"toggleLink:", @"toggleImage:",
+            @"toggleOrderedList:", @"toggleUnorderedList:",
+            @"toggleBlockquote:",
+        ]];
+    });
+    return actions;
 }
 
 NS_INLINE NSString *MPRectStringForAutosaveName(NSString *name)
@@ -202,6 +225,10 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 @property (strong) IBOutlet MPToolbarController *toolbarController;
 @property (copy, nonatomic) NSString *autosaveName;
 @property (strong) HGMarkdownHighlighter *highlighter;
+// Whether -setupEditor: has finished. Editor KVO and preference changes are
+// ignored until then (and while it runs), so setup does not write back the
+// values it is applying.
+@property BOOL editorSetUp;
 @property (strong) MPRenderer *renderer;
 @property CGFloat previousSplitRatio;
 @property BOOL manualRender;
@@ -357,7 +384,9 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
     self.isPreviewReady = NO;
     self.shouldHandleBoundsChange = YES;
     self.previousSplitRatio = -1.0;
-    
+    self.kindRegistry = [MPDocumentKindRegistry defaultRegistry];
+    self.kind = [[MPMarkdownDocumentKind alloc] init];
+
     return self;
 }
 
@@ -461,6 +490,23 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
         [self redrawDivider];
         [self reloadFromLoadedString];
     }];
+    [self updateToolbarAvailability];
+}
+
+- (BOOL)isActionAvailable:(SEL)action
+{
+    if (self.kind.isMarkdown)
+        return YES;
+    return ![MPMarkdownEditingActions()
+        containsObject:NSStringFromSelector(action)];
+}
+
+- (void)updateToolbarAvailability
+{
+    __weak MPDocument *weakSelf = self;
+    [self.toolbarController updateItemAvailability:^BOOL(SEL action) {
+        return [weakSelf isActionAvailable:action];
+    }];
 }
 
 - (void)reloadFromLoadedString
@@ -470,7 +516,8 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
         self.editor.string = self.loadedString;
         self.loadedString = nil;
         [self.renderer parseAndRenderNow];
-        [self.highlighter parseAndHighlightNow];
+        if (self.kind.isMarkdown)
+            [self.highlighter parseAndHighlightNow];
     }
 }
 
@@ -512,7 +559,15 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 
 + (NSArray *)writableTypes
 {
-    return @[@"net.daringfireball.markdown"];
+    return @[@"net.daringfireball.markdown", UTTypeJSON.identifier,
+             UTTypeYAML.identifier];
+}
+
+// A document saves as its own kind: a JSON file is never offered as Markdown,
+// nor a Markdown file as YAML.
+- (NSArray *)writableTypesForSaveOperation:(NSSaveOperationType)saveOperation
+{
+    return @[self.kind.typeIdentifier];
 }
 
 - (BOOL)isDocumentEdited
@@ -556,6 +611,18 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
     if (!content)
         return NO;
 
+    id<MPDocumentKind> kind = [self.kindRegistry kindForTypeIdentifier:typeName];
+    BOOL kindChanged = kind.isMarkdown != self.kind.isMarkdown
+        || ![kind.typeIdentifier isEqualToString:self.kind.typeIdentifier];
+    self.kind = kind;
+    if (kindChanged && self.editorSetUp)
+    {
+        // Read again after the window was set up (revert to a file whose
+        // type changed on disk): bring the editor in line with the new kind.
+        [self setupEditor:nil];
+        [self updateToolbarAvailability];
+    }
+
     self.loadedString = content;
     [self reloadFromLoadedString];
     return YES;
@@ -588,23 +655,11 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
         }
     }
     
-    // Get supported extensions from plist
-    static NSMutableArray *supportedExtensions = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        supportedExtensions = [NSMutableArray array];
-        NSDictionary *infoDict = [NSBundle mainBundle].infoDictionary;
-        for (NSDictionary *docType in infoDict[@"CFBundleDocumentTypes"])
-        {
-            NSArray *exts = docType[@"CFBundleTypeExtensions"];
-            if (exts.count)
-            {
-                [supportedExtensions addObjectsFromArray:exts];
-            }
-        }
-    });
-    
-    savePanel.allowedFileTypes = supportedExtensions;
+    // The document's own type, so each of its extensions (md and markdown;
+    // json; yaml and yml) is accepted without a prompt.
+    UTType *type = [UTType typeWithIdentifier:self.kind.typeIdentifier];
+    if (type)
+        savePanel.allowedContentTypes = @[type];
     savePanel.allowsOtherFileTypes = YES; // Allow all extensions.
     
     return [super prepareSavePanel:savePanel];
@@ -668,6 +723,8 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 {
     BOOL result = [super validateUserInterfaceItem:item];
     SEL action = item.action;
+    if (![self isActionAvailable:action])
+        return NO;
     if (action == @selector(toggleToolbar:))
     {
         NSMenuItem *it = ((NSMenuItem *)item);
@@ -784,7 +841,8 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
     if ([textView insertMappedContent])
         return NO;
 
-    BOOL inserts = self.preferences.editorInsertPrefixInBlock;
+    BOOL inserts = self.preferences.editorInsertPrefixInBlock
+        && self.kind.isMarkdown;
     if (inserts && [textView completeNextListItem:
             self.preferences.editorAutoIncrementNumberedLists])
         return NO;
@@ -1005,6 +1063,11 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
     return n ? n : @"";
 }
 
+- (id<MPDocumentKind>)rendererDocumentKind:(MPRenderer *)renderer
+{
+    return self.kind;
+}
+
 
 #pragma mark - MPRendererDelegate
 
@@ -1206,7 +1269,7 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 {
     if (object == self.editor)
     {
-        if (!self.highlighter.isActive)
+        if (!self.editorSetUp)
             return;
         id value = change[NSKeyValueChangeNewKey];
         NSString *preferenceKey = MPEditorPreferenceKeyWithValueKey(keyPath);
@@ -1215,7 +1278,7 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
     }
     else if (object == [NSUserDefaults standardUserDefaults])
     {
-        if (self.highlighter.isActive)
+        if (self.editorSetUp)
             [self setupEditor:keyPath];
         [self redrawDivider];
     }
@@ -1667,6 +1730,7 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 
 - (void)setupEditor:(NSString *)changedKey
 {
+    self.editorSetUp = NO;
     [self.highlighter deactivate];
 
     if (!changedKey || [changedKey isEqualToString:@"extensionFootnotes"])
@@ -1786,8 +1850,15 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
         }
     }
 
-    [self.highlighter activate];
+    // The editor theme (colours, caret, selection) is applied above for every
+    // kind; Markdown element highlighting only for Markdown, where a YAML
+    // "# comment" is not a heading.
+    if (self.kind.isMarkdown)
+        [self.highlighter activate];
+    else
+        [self.highlighter clearHighlighting];
     self.editor.automaticLinkDetectionEnabled = NO;
+    self.editorSetUp = YES;
 }
 
 - (void)adjustEditorInsets
@@ -1849,6 +1920,13 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 {
     // The preview's reference nodes are measured when it finishes rendering
     // or resizes (-refreshPreviewMetrics:); only the editor's move here.
+    if (!self.kind.isMarkdown)
+    {
+        // Headers and images are Markdown anchors; in data a "# comment" is
+        // neither. With no anchors the panes sync proportionally.
+        _editorHeaderLocations = @[];
+        return;
+    }
     NSMutableArray<NSNumber *> *locations = [NSMutableArray array];
     NSInteger characterCount = 0;
     NSLayoutManager *layoutManager = [self.editor layoutManager];

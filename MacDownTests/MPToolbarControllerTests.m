@@ -11,6 +11,9 @@
 #import <XCTest/XCTest.h>
 #import "MPToolbarController.h"
 
+// The editing actions are IBActions MPDocument does not declare in a header.
+#pragma clang diagnostic ignored "-Wundeclared-selector"
+
 
 /// Exposes the private members the tests need to drive without a renderer.
 @interface MPToolbarController (Testing)
@@ -139,6 +142,48 @@
     sender.selectedSegment = 0;
 
     XCTAssertNoThrow([self.controller selectedToolbarItemGroupItem:sender]);
+}
+
+#pragma mark - Availability
+
+- (NSToolbarItem *)itemNamed:(NSString *)identifier
+{
+    return [self.controller toolbar:self.toolbar
+              itemForItemIdentifier:identifier willBeInsertedIntoToolbar:YES];
+}
+
+- (void)testUnavailableActionsAreGreyedOutAndOthersStayEnabled
+{
+    [self.controller updateItemAvailability:^BOOL(SEL action) {
+        return action != @selector(toggleStrong:)
+            && action != @selector(toggleBlockquote:);
+    }];
+
+    NSSegmentedControl *styles =
+        (NSSegmentedControl *)[self itemNamed:@"text-formatting-group"].view;
+    XCTAssertFalse([styles isEnabledForSegment:0], @"Strong is unavailable");
+    XCTAssertTrue([styles isEnabledForSegment:1], @"Emphasis is available");
+    XCTAssertTrue([self itemNamed:@"text-formatting-group"].enabled,
+                  @"a group with any available segment stays enabled");
+
+    NSToolbarItem *blockquote = [self itemNamed:@"blockquote"];
+    XCTAssertFalse(((NSControl *)blockquote.view).enabled);
+    XCTAssertTrue(((NSControl *)[self itemNamed:@"code"].view).enabled);
+
+    NSSegmentedControl *indent =
+        (NSSegmentedControl *)[self itemNamed:@"indent-group"].view;
+    XCTAssertTrue([indent isEnabledForSegment:0]);
+}
+
+- (void)testAvailabilityIsRestored
+{
+    [self.controller updateItemAvailability:^BOOL(SEL action) { return NO; }];
+    XCTAssertFalse([self itemNamed:@"heading-group"].enabled);
+    [self.controller updateItemAvailability:^BOOL(SEL action) { return YES; }];
+    NSSegmentedControl *headings =
+        (NSSegmentedControl *)[self itemNamed:@"heading-group"].view;
+    XCTAssertTrue([headings isEnabledForSegment:2]);
+    XCTAssertTrue([self itemNamed:@"heading-group"].enabled);
 }
 
 @end

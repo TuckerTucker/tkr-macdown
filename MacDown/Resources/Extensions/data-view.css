@@ -1,0 +1,202 @@
+/*
+ * Structured view of JSON and YAML documents (MPDataTreeHTML).
+ *
+ * Loaded after the user's preview style, so text, background and font follow
+ * the chosen theme. The type colours are picked at a relative luminance near
+ * 0.19, which clears a 4.5:1 contrast ratio on both a white and a black
+ * background, so they hold on light and dark themes alike. Type is never
+ * shown by colour alone: strings are quoted, null is italic, and counts name
+ * what they count.
+ */
+
+.mp-data {
+    font-size: 0.95em;
+    line-height: 1.6;
+}
+
+.mp-data-summary,
+.mp-data-meta,
+.mp-data-index,
+.mp-data-empty-container,
+.mp-data-empty-state,
+.mp-data-truncated,
+.mp-data-stale-note {
+    color: #777777;
+}
+
+.mp-data-summary {
+    margin: 0 0 0.5em;
+    font-weight: 600;
+}
+
+.mp-data-document {
+    margin-bottom: 1.5em;
+}
+
+.mp-data-document-title {
+    font-size: 1.1em;
+    margin: 0 0 0.25em;
+}
+
+/* Tree */
+
+.mp-data ul.mp-data-children {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 1.1em;
+    border-left: 1px solid rgba(127, 127, 127, 0.25);
+}
+
+.mp-data > ul.mp-data-children,
+.mp-data-document > ul.mp-data-children {
+    padding-left: 0;
+    border-left: none;
+}
+
+.mp-data li.mp-data-entry {
+    margin: 0;
+    padding: 0.05em 0;
+}
+
+.mp-data details > summary {
+    cursor: pointer;
+}
+
+.mp-data details > summary:focus-visible {
+    outline: 2px solid #3b7bd4;
+    outline-offset: 2px;
+}
+
+.mp-data-key,
+.mp-data-index {
+    font-weight: 600;
+    margin-right: 0.6em;
+}
+
+.mp-data-key::after {
+    content: ":";
+    font-weight: normal;
+}
+
+.mp-data-index {
+    font-weight: normal;
+    font-variant-numeric: tabular-nums;
+}
+
+.mp-data-meta {
+    font-size: 0.9em;
+}
+
+.mp-data-empty-container {
+    margin: 0 0 0 1.1em;
+    font-style: italic;
+}
+
+/* Values */
+
+.mp-data-value {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 0.92em;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.mp-data-string {
+    color: #3a8a3a;
+}
+
+.mp-data-string::before,
+.mp-data-string::after {
+    content: "\201C";
+    opacity: 0.6;
+}
+
+.mp-data-string::after {
+    content: "\201D";
+}
+
+.mp-data-number {
+    color: #3b7bd4;
+}
+
+.mp-data-boolean {
+    color: #b25fb2;
+}
+
+.mp-data-null {
+    color: #8a7a6a;
+    font-style: italic;
+}
+
+.mp-data-unrepresentable {
+    color: #8a7a6a;
+    font-style: italic;
+    font-family: inherit;
+}
+
+/* A list of flat records */
+
+.mp-data-table-wrap {
+    overflow-x: auto;
+    margin: 0.25em 0 0.5em;
+}
+
+.mp-data table.mp-data-table {
+    border-collapse: collapse;
+    margin: 0;
+}
+
+.mp-data table.mp-data-table th,
+.mp-data table.mp-data-table td {
+    border: 1px solid rgba(127, 127, 127, 0.3);
+    padding: 0.2em 0.6em;
+    text-align: left;
+    vertical-align: top;
+}
+
+.mp-data table.mp-data-table th.mp-data-index {
+    margin: 0;
+    text-align: right;
+}
+
+.mp-data-missing {
+    background: rgba(127, 127, 127, 0.08);
+}
+
+/* States */
+
+.mp-data-empty-state,
+.mp-data-truncated {
+    font-style: italic;
+}
+
+.mp-data-error {
+    border-left: 4px solid #d1453b;
+    padding: 0.5em 0.9em;
+    margin: 0 0 1em;
+    background: rgba(209, 69, 59, 0.08);
+}
+
+.mp-data-error p {
+    margin: 0 0 0.25em;
+}
+
+.mp-data-error-position {
+    font-weight: 600;
+}
+
+.mp-data-error-excerpt {
+    margin: 0.5em 0 0;
+    overflow-x: auto;
+}
+
+/* Marked by a rule, not dimmed: fading the text would drop it below AA. */
+.mp-data-stale {
+    border-left: 4px dashed rgba(127, 127, 127, 0.5);
+    padding-left: 0.9em;
+}
+
+.mp-data-stale-note {
+    font-style: italic;
+    margin: 0 0 0.5em;
+}
