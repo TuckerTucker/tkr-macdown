@@ -7,6 +7,17 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F420CB723D41905D127F0255 /* MPDataNode.m in Sources */ = {isa = PBXBuildFile; fileRef = C3C4C71727F9AF6771E8D13C /* MPDataNode.m */; };
+		A61CD46E8ABA0A9D80A18489 /* MPJSONDataReader.m in Sources */ = {isa = PBXBuildFile; fileRef = E4E79340843C476B63D2EA43 /* MPJSONDataReader.m */; };
+		CB2DD709DFD3B17BFFCB57D3 /* MPYAMLDataReader.m in Sources */ = {isa = PBXBuildFile; fileRef = C87908D89E1623E9ECFD85CD /* MPYAMLDataReader.m */; };
+		C5C3E5CB5256AEE9EE7A8710 /* MPDataTreeHTML.m in Sources */ = {isa = PBXBuildFile; fileRef = 416C411F7EEC7D2904347051 /* MPDataTreeHTML.m */; };
+		967BBE222EA8E1809528BE14 /* MPDocumentKind.m in Sources */ = {isa = PBXBuildFile; fileRef = 6143D7E52C040DB2C0C50B15 /* MPDocumentKind.m */; };
+		7A924C1C5401E09BDBADBCEF /* MPPageScriptPermissions.m in Sources */ = {isa = PBXBuildFile; fileRef = 39B1B8B04DA9F926A2D6B0C3 /* MPPageScriptPermissions.m */; };
+		D073C86082806311FABF670C /* MPPageScriptPermissionsTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 56B9B856EAD2366FF3553646 /* MPPageScriptPermissionsTests.m */; };
+		559AC271EE12DAF86EBF9AEF /* MPJSONDataReaderTests.m in Sources */ = {isa = PBXBuildFile; fileRef = A2436E297E91E6A03BB248F1 /* MPJSONDataReaderTests.m */; };
+		C974B594737FD9620DEBC1D3 /* MPYAMLDataReaderTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 79F603A7037DD7E3AE026C48 /* MPYAMLDataReaderTests.m */; };
+		00B5D28CC66AE1B8BAE2ACE5 /* MPDataTreeHTMLTests.m in Sources */ = {isa = PBXBuildFile; fileRef = F22AB440225566BA6669851A /* MPDataTreeHTMLTests.m */; };
+		61C7AECC0EEACD5B68B60EB6 /* MPDocumentKindTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 863E3C42E85CCA2737294ABB /* MPDocumentKindTests.m */; };
 		0C8DDED14D7DC91893864D8F /* MPToolbarControllerTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 0A522E6224E5AF7DD0E924E3 /* MPToolbarControllerTests.m */; };
 		1F002A23195B3DAE008B8D93 /* MPRenderer.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F002A22195B3DAE008B8D93 /* MPRenderer.m */; };
 		1F0D9D65194AC7CF008E1856 /* NSString+Lookup.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F0D9D5F194AC7CF008E1856 /* NSString+Lookup.m */; };
@@ -171,6 +182,23 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		777C79F7BFD4B496D6A222FC /* MPDataNode.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MPDataNode.h; sourceTree = "<group>"; };
+		C3C4C71727F9AF6771E8D13C /* MPDataNode.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPDataNode.m; sourceTree = "<group>"; };
+		05EE1AD3BB2BBFE7F22BC212 /* MPJSONDataReader.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MPJSONDataReader.h; sourceTree = "<group>"; };
+		E4E79340843C476B63D2EA43 /* MPJSONDataReader.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPJSONDataReader.m; sourceTree = "<group>"; };
+		90C710F5A4C8FF2E423F309D /* MPYAMLDataReader.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MPYAMLDataReader.h; sourceTree = "<group>"; };
+		C87908D89E1623E9ECFD85CD /* MPYAMLDataReader.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPYAMLDataReader.m; sourceTree = "<group>"; };
+		069D66F7D9D2065B14C0B2BF /* MPDataTreeHTML.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MPDataTreeHTML.h; sourceTree = "<group>"; };
+		416C411F7EEC7D2904347051 /* MPDataTreeHTML.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPDataTreeHTML.m; sourceTree = "<group>"; };
+		5C18C679EAFAAD040C13103E /* MPDocumentKind.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MPDocumentKind.h; sourceTree = "<group>"; };
+		6143D7E52C040DB2C0C50B15 /* MPDocumentKind.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPDocumentKind.m; sourceTree = "<group>"; };
+		58A866379C8FAC3584422719 /* MPPageScriptPermissions.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MPPageScriptPermissions.h; sourceTree = "<group>"; };
+		39B1B8B04DA9F926A2D6B0C3 /* MPPageScriptPermissions.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPPageScriptPermissions.m; sourceTree = "<group>"; };
+		56B9B856EAD2366FF3553646 /* MPPageScriptPermissionsTests.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPPageScriptPermissionsTests.m; sourceTree = "<group>"; };
+		A2436E297E91E6A03BB248F1 /* MPJSONDataReaderTests.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPJSONDataReaderTests.m; sourceTree = "<group>"; };
+		79F603A7037DD7E3AE026C48 /* MPYAMLDataReaderTests.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPYAMLDataReaderTests.m; sourceTree = "<group>"; };
+		F22AB440225566BA6669851A /* MPDataTreeHTMLTests.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPDataTreeHTMLTests.m; sourceTree = "<group>"; };
+		863E3C42E85CCA2737294ABB /* MPDocumentKindTests.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPDocumentKindTests.m; sourceTree = "<group>"; };
 		05D17E338DEE0BF4B32591DD /* MPErrorPresenting.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; name = MPErrorPresenting.h; path = MPErrorPresenting.h; sourceTree = "<group>"; };
 		07DA2BD066BBC2D2C7858DFF /* MPNoUpdaterTests.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPNoUpdaterTests.m; sourceTree = "<group>"; };
 		0A522E6224E5AF7DD0E924E3 /* MPToolbarControllerTests.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPToolbarControllerTests.m; sourceTree = "<group>"; };
@@ -713,6 +741,18 @@
 				1BF87F73E493078746291359 /* MPPreviewNavigationPolicy.m */,
 				D0FC55CAF45E4CB93535B641 /* MPScrollSyncMap.h */,
 				945FFED81AADAA28FC2F9D68 /* MPScrollSyncMap.m */,
+				777C79F7BFD4B496D6A222FC /* MPDataNode.h */,
+				C3C4C71727F9AF6771E8D13C /* MPDataNode.m */,
+				05EE1AD3BB2BBFE7F22BC212 /* MPJSONDataReader.h */,
+				E4E79340843C476B63D2EA43 /* MPJSONDataReader.m */,
+				90C710F5A4C8FF2E423F309D /* MPYAMLDataReader.h */,
+				C87908D89E1623E9ECFD85CD /* MPYAMLDataReader.m */,
+				069D66F7D9D2065B14C0B2BF /* MPDataTreeHTML.h */,
+				416C411F7EEC7D2904347051 /* MPDataTreeHTML.m */,
+				5C18C679EAFAAD040C13103E /* MPDocumentKind.h */,
+				6143D7E52C040DB2C0C50B15 /* MPDocumentKind.m */,
+				58A866379C8FAC3584422719 /* MPPageScriptPermissions.h */,
+				39B1B8B04DA9F926A2D6B0C3 /* MPPageScriptPermissions.m */,
 			);
 			name = Document;
 			path = Code/Document;
@@ -934,6 +974,11 @@
 				0EF4F4A7810E79B7083F0BFE /* MPPlugInTests.m */,
 				07DA2BD066BBC2D2C7858DFF /* MPNoUpdaterTests.m */,
 				868E71012C210D6F35BCCBED /* MPScrollSyncMapTests.m */,
+				A2436E297E91E6A03BB248F1 /* MPJSONDataReaderTests.m */,
+				79F603A7037DD7E3AE026C48 /* MPYAMLDataReaderTests.m */,
+				F22AB440225566BA6669851A /* MPDataTreeHTMLTests.m */,
+				863E3C42E85CCA2737294ABB /* MPDocumentKindTests.m */,
+				56B9B856EAD2366FF3553646 /* MPPageScriptPermissionsTests.m */,
 			);
 			path = MacDownTests;
 			sourceTree = "<group>";
@@ -1332,6 +1377,12 @@
 				572EBF54050182B2F4CC3D7C /* MPPreviewTextCount.m in Sources */,
 				CA827C99D7DC077F3DD86733 /* MPPreviewNavigationPolicy.m in Sources */,
 				EB61716467E684D0A63316FB /* MPScrollSyncMap.m in Sources */,
+				F420CB723D41905D127F0255 /* MPDataNode.m in Sources */,
+				A61CD46E8ABA0A9D80A18489 /* MPJSONDataReader.m in Sources */,
+				CB2DD709DFD3B17BFFCB57D3 /* MPYAMLDataReader.m in Sources */,
+				C5C3E5CB5256AEE9EE7A8710 /* MPDataTreeHTML.m in Sources */,
+				967BBE222EA8E1809528BE14 /* MPDocumentKind.m in Sources */,
+				7A924C1C5401E09BDBADBCEF /* MPPageScriptPermissions.m in Sources */,
 				C28DD92446E20092423286A2 /* MPOpenRequest.m in Sources */,
 				F92B584A2E7EFFA7FBF58912 /* MPErrorPresenting.m in Sources */,
 			);
@@ -1360,6 +1411,11 @@
 				F9E8DE27C037F68F20F71D0A /* MPPlugInTests.m in Sources */,
 				84AF0F5B5A175049A5384328 /* MPNoUpdaterTests.m in Sources */,
 				AFDB11990F1ED7B370F3ED06 /* MPScrollSyncMapTests.m in Sources */,
+				559AC271EE12DAF86EBF9AEF /* MPJSONDataReaderTests.m in Sources */,
+				C974B594737FD9620DEBC1D3 /* MPYAMLDataReaderTests.m in Sources */,
+				00B5D28CC66AE1B8BAE2ACE5 /* MPDataTreeHTMLTests.m in Sources */,
+				61C7AECC0EEACD5B68B60EB6 /* MPDocumentKindTests.m in Sources */,
+				D073C86082806311FABF670C /* MPPageScriptPermissionsTests.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

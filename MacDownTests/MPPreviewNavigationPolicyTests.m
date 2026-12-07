@@ -691,4 +691,115 @@ static const WKNavigationType kNonLinkTypes[] = {
     XCTAssertTrue(MPPreviewNavigationPolicyDefaultCodeBearingPredicate()(url));
 }
 
+#pragma mark - Reader activation (ADR-005)
+
+- (MPPreviewNavigationDecision *)scriptedClick:(NSString *)string
+{
+    return [self.noPolicy decisionForURL:[NSURL URLWithString:string]
+                          navigationType:WKNavigationTypeLinkActivated
+                             isMainFrame:YES sourceIsMainFrame:YES
+                         activatedByUser:NO
+                              currentURL:[NSURL URLWithString:kDocURL]];
+}
+
+- (void)testLinkActivationTheReaderDidNotMakeOpensNothing
+{
+    // On a page whose own scripts run, these are what a scripted .click()
+    // would ask for; each would Open or Reveal for the reader's click.
+    NSArray *targets = @[
+        @"x-macdown-file:///Users/a/Notes/other.md",
+        @"file:///Users/a/Notes/other.pdf", kPoCFile, kPoCPreview,
+        @"https://example.com/", @"mailto:a@example.com",
+        @"vscode://file/Users/a/x", @"x-macdown://open?path=/x",
+    ];
+    for (NSString *target in targets)
+    {
+        MPPreviewNavigationDecision *d = [self scriptedClick:target];
+        XCTAssertEqual(d.action, MPPreviewNavigationActionCancel,
+                       @"%@ %@", target, d);
+        XCTAssertNil(d.targetURL, @"%@", target);
+    }
+    XCTAssertEqual(self.checkedURLs.count, (NSUInteger)0,
+                   @"a refused activation needs no code-bearing check");
+}
+
+- (void)testReaderActivationStillDecidesAsBefore
+{
+    MPPreviewNavigationDecision *d = [self.noPolicy
+        decisionForURL:[NSURL URLWithString:@"https://example.com/"]
+        navigationType:WKNavigationTypeLinkActivated
+           isMainFrame:YES sourceIsMainFrame:YES activatedByUser:YES
+            currentURL:[NSURL URLWithString:kDocURL]];
+    XCTAssertEqual(d.action, MPPreviewNavigationActionOpen);
+
+    d = [self.yesPolicy
+        decisionForURL:[NSURL URLWithString:kPoCPreview]
+        navigationType:WKNavigationTypeLinkActivated
+           isMainFrame:YES sourceIsMainFrame:YES activatedByUser:YES
+            currentURL:[NSURL URLWithString:kDocURL]];
+    XCTAssertEqual(d.action, MPPreviewNavigationActionReveal,
+                   @"a reader's click on code still only reveals it");
+}
+
+- (void)testSameDocumentNavigationDoesNotNeedTheReader
+{
+    // #anchor jumps and the host's own load stay in the page either way.
+    MPPreviewNavigationDecision *d = [self scriptedClick:
+        [kDocURL stringByAppendingString:@"#section"]];
+    XCTAssertEqual(d.action, MPPreviewNavigationActionAllow);
+}
+
+- (void)testActivationIsConsumedOnceForItsExactURL
+{
+    __block NSDate *now = [NSDate dateWithTimeIntervalSinceReferenceDate:0];
+    MPPreviewLinkActivations *activations = [[MPPreviewLinkActivations alloc]
+        initWithLifetime:1.0 clock:^NSDate *{ return now; }];
+    NSURL *a = [NSURL URLWithString:@"https://example.com/a"];
+    NSURL *b = [NSURL URLWithString:@"https://example.com/b"];
+
+    XCTAssertFalse([activations consumeActivationOfURL:a],
+                   @"nothing was activated");
+    [activations recordActivationOfURL:a];
+    XCTAssertFalse([activations consumeActivationOfURL:b],
+                   @"the reader clicked a, not b");
+    XCTAssertFalse([activations consumeActivationOfURL:nil]);
+    XCTAssertTrue([activations consumeActivationOfURL:a],
+                  @"a different URL must not use up the reader's click");
+    XCTAssertFalse([activations consumeActivationOfURL:a],
+                   @"one click vouches for one navigation");
+}
+
+- (void)testActivationLapses
+{
+    __block NSDate *now = [NSDate dateWithTimeIntervalSinceReferenceDate:0];
+    MPPreviewLinkActivations *activations = [[MPPreviewLinkActivations alloc]
+        initWithLifetime:1.0 clock:^NSDate *{ return now; }];
+    NSURL *a = [NSURL URLWithString:@"https://example.com/a"];
+
+    [activations recordActivationOfURL:a];
+    now = [now dateByAddingTimeInterval:0.9];
+    XCTAssertTrue([activations consumeActivationOfURL:a]);
+
+    [activations recordActivationOfURL:a];
+    now = [now dateByAddingTimeInterval:1.5];
+    XCTAssertFalse([activations consumeActivationOfURL:a],
+                   @"a stale click must not vouch for a later navigation");
+
+    [activations recordActivationOfURL:a];
+    now = [now dateByAddingTimeInterval:-5.0];
+    XCTAssertFalse([activations consumeActivationOfURL:a],
+                   @"a clock that went backwards must fail closed");
+}
+
+- (void)testActivationIsForgottenOnReset
+{
+    MPPreviewLinkActivations *activations =
+        [[MPPreviewLinkActivations alloc] init];
+    NSURL *a = [NSURL URLWithString:@"https://example.com/a"];
+    [activations recordActivationOfURL:a];
+    [activations reset];
+    XCTAssertFalse([activations consumeActivationOfURL:a],
+                   @"a click on the previous page must not carry over");
+}
+
 @end

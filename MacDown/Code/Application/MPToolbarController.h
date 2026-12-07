@@ -13,4 +13,9 @@
 
 @property (weak) IBOutlet MPDocument *document;
 
+/// Enables each item, or segment of a grouped item, whose action
+/// @c isAvailable accepts, and disables the rest, so a command that does not
+/// apply to the document is greyed out rather than hidden or silently inert.
+- (void)updateItemAvailability:(BOOL (^)(SEL action))isAvailable;
+
 @end

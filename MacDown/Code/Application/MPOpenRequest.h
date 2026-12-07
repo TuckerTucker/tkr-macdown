@@ -10,7 +10,9 @@
 //
 //  A request is honoured only when its url names an existing regular file on
 //  this Mac, outside the system locations below, whose type is one MacDown
-//  edits (Markdown or plain text). Anything else is refused with an error
+//  edits and the request is not refused for (a web page, whose scripts run
+//  when it is shown, opens only when the reader chooses it; ADR-005).
+//  Anything else is refused with an error
 //  that says what was wrong and what the user can do instead, so it can be
 //  shown to them rather than only logged.
 //
@@ -48,9 +50,15 @@ typedef NS_ENUM(NSInteger, MPOpenRequestErrorCode)
 
 // info is an Info.plist dictionary. The app edits the types, and the
 // extensions, of each Editor-role CFBundleDocumentTypes entry; Viewer-role
-// entries (MacDown can view any data) do not count.
+// entries (MacDown can view any data) do not count. A file whose type, or
+// whose extension's type, conforms to one of `refusedTypeIdentifiers` is
+// refused even though MacDown edits it.
 - (instancetype)initWithInfoDictionary:(nullable NSDictionary *)info
+                refusedTypeIdentifiers:(NSArray<NSString *> *)refused
     NS_DESIGNATED_INITIALIZER;
+
+// Refuses no type MacDown edits.
+- (instancetype)initWithInfoDictionary:(nullable NSDictionary *)info;
 - (instancetype)init NS_UNAVAILABLE;
 
 // The file a whole x-macdown:// URL asks to open, or nil with error set.

@@ -7,6 +7,7 @@
 //
 
 #import <Foundation/Foundation.h>
+@protocol MPDocumentKind;
 @protocol MPRendererDataSource;
 @protocol MPRendererDelegate;
 
@@ -43,6 +44,12 @@ typedef NS_ENUM(NSUInteger, MPCodeBlockAccessoryType)
 - (BOOL)rendererLoading;
 - (NSString *)rendererMarkdown:(MPRenderer *)renderer;
 - (NSString *)rendererHTMLTitle:(MPRenderer *)renderer;
+
+/// What the text is. A kind with a preview body or page draws the preview
+/// itself, and none of the Markdown pipeline (extensions, front matter, TOC,
+/// highlighting, diagrams, MathJax) applies to it. A page is also produced
+/// and exported as written, outside MacDown's template and styles.
+- (id<MPDocumentKind>)rendererDocumentKind:(MPRenderer *)renderer;
 
 @end
 

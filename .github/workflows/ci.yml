@@ -17,7 +17,7 @@ concurrency:
 jobs:
   release-tooling:
     name: Release tooling tests
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 10
 
     steps:
@@ -40,7 +40,7 @@ jobs:
 
   test:
     name: Build & Test
-    runs-on: macos-14
+    runs-on: macos-15
     # Recent runs finish in 2-3 minutes with a warm Pods cache. The bound
     # leaves room for a cold cache and stops a hung test from holding the
     # runner for the 6-hour default.
@@ -57,7 +57,7 @@ jobs:
           submodules: recursive
 
       - name: Select Xcode
-        run: sudo xcode-select -switch /Applications/Xcode_15.4.app
+        run: sudo xcode-select -switch /Applications/Xcode_16.4.app
 
       # Ruby from .ruby-version, CocoaPods and its gems from Gemfile.lock.
       - name: Set up Ruby and the pinned CocoaPods

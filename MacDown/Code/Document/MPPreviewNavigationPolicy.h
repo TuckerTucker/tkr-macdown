@@ -27,9 +27,13 @@
 //     `location` changes and <meta http-equiv=refresh> arrive as Other)
 //     -> Cancel. Never Open or Reveal.
 //  5. Main frame link activation to another target, where the link is in
-//     the document itself (the source frame is the main frame). A link in a
-//     subframe -> Cancel: a remote iframe runs its own scripts, outside the
-//     preview's CSP, and must not be able to make the host open anything.
+//     the document itself (the source frame is the main frame) and the reader
+//     activated it (`activatedByUser`). A link in a subframe -> Cancel: a
+//     remote iframe runs its own scripts, outside the preview's CSP, and must
+//     not be able to make the host open anything. A link activation the
+//     reader did not make -> Cancel: on a page whose own scripts run
+//     (ADR-005), WebKit reports a scripted `.click()` as a link activation,
+//     so the host says whether MPPreviewLinkActivations saw the reader do it.
 //     - file, x-macdown-file -> translated to a file URL. A target with no
 //       extension that does not exist means the Markdown file of that name
 //       when one exists (`[Notes](notes)` -> notes.md), and that file is
@@ -37,10 +41,9 @@
 //       says YES for the target, otherwise Open.
 //     - http, https, mailto -> Open.
 //     - x-macdown-asset, javascript, data, blob, about -> Cancel.
-//     - any other scheme (vscode:, x-macdown:, ...) -> Open. Document
-//       scripts cannot run under the preview's CSP, so a link activation is
-//       the user clicking a link; handing an app URL to the system is what a
-//       browser does. Note WebKit also reports a scripted `.click()` as a
+//     - any other scheme (vscode:, x-macdown:, ...) -> Open. A link
+//       activation that reaches this rule is the reader's, so handing an app
+//       URL to the system is what a browser does. Note WebKit also reports a scripted `.click()` as a
 //       link activation, which is why file targets are never trusted on the
 //       navigation type alone and are always checked by the predicate. The
 //       predicate always sees the exact URL the host is told to open.
@@ -114,7 +117,18 @@ MPCodeBearingPredicate MPPreviewNavigationPolicyDefaultCodeBearingPredicate(
 - (instancetype)init;
 
 // `isMainFrame` describes the frame being navigated (the target frame);
-// `sourceIsMainFrame` the frame the navigation came from.
+// `sourceIsMainFrame` the frame the navigation came from. `activatedByUser`
+// says whether a link activation is the reader's (rule 5); it is not
+// consulted for any other navigation type.
+- (MPPreviewNavigationDecision *)decisionForURL:(nullable NSURL *)url
+                                 navigationType:(WKNavigationType)type
+                                    isMainFrame:(BOOL)isMainFrame
+                              sourceIsMainFrame:(BOOL)sourceIsMainFrame
+                                activatedByUser:(BOOL)activatedByUser
+                                     currentURL:(nullable NSURL *)currentURL;
+
+// For a page whose own scripts cannot run (kMPPreviewContentSecurityPolicy):
+// every link activation in it is the reader's.
 - (MPPreviewNavigationDecision *)decisionForURL:(nullable NSURL *)url
                                  navigationType:(WKNavigationType)type
                                     isMainFrame:(BOOL)isMainFrame
@@ -131,6 +145,35 @@ MPCodeBearingPredicate MPPreviewNavigationPolicyDefaultCodeBearingPredicate(
 // without an extension that does not exist, the existing Markdown file of
 // that name (`notes` -> `notes.md`).
 + (NSURL *)linkTargetForFileURL:(NSURL *)fileURL;
+
+@end
+
+// The reader's recent link activations on a page whose own scripts run, as
+// reported by MPPreviewBridge. The bridge's report and WebKit's navigation
+// request for the same click travel in order over one connection, so the
+// report is recorded before the request is decided; the request then
+// consumes it. Only the latest activation is kept, and it lapses after
+// `lifetime` seconds so a stale click cannot vouch for a later scripted
+// navigation.
+@interface MPPreviewLinkActivations : NSObject
+
+// `clock` returns the current time; it is injected so lapse can be tested.
+- (instancetype)initWithLifetime:(NSTimeInterval)lifetime
+                           clock:(NSDate *(^)(void))clock
+    NS_DESIGNATED_INITIALIZER;
+
+// One second of lifetime, on the system clock.
+- (instancetype)init;
+
+- (void)recordActivationOfURL:(NSURL *)url;
+
+// YES, and forgets the activation, when the latest one is of exactly `url`
+// (compared as absolute strings) and has not lapsed. NO otherwise, leaving a
+// different activation in place.
+- (BOOL)consumeActivationOfURL:(nullable NSURL *)url;
+
+// Forgets any activation; call when a new page is loaded.
+- (void)reset;
 
 @end
 

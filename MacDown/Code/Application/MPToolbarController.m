@@ -43,6 +43,42 @@ static CGFloat itemWidth = 37;
 }
 
 
+#pragma mark - Availability
+
+- (void)updateItemAvailability:(BOOL (^)(SEL action))isAvailable
+{
+    for (NSToolbarItem *item in self->toolbarItems)
+    {
+        if ([item isKindOfClass:[NSToolbarItemGroup class]])
+        {
+            NSSegmentedControl *control = (NSSegmentedControl *)item.view;
+            NSArray<NSToolbarItem *> *subitems =
+                ((NSToolbarItemGroup *)item).subitems;
+            BOOL any = NO;
+            for (NSUInteger i = 0; i < subitems.count; i++)
+            {
+                SEL action = ((NSControl *)subitems[i].view).action;
+                BOOL available = !action || isAvailable(action);
+                [control setEnabled:available forSegment:i];
+                any = any || available;
+            }
+            item.enabled = any;
+            continue;
+        }
+        // Drop-down items carry their actions on menu items that are
+        // validated by the responder chain when the menu opens.
+        if ([item.view isKindOfClass:[NSPopUpButton class]])
+            continue;
+        NSControl *control = (NSControl *)item.view;
+        if (![control isKindOfClass:[NSControl class]] || !control.action)
+            continue;
+        BOOL available = isAvailable(control.action);
+        control.enabled = available;
+        item.enabled = available;
+    }
+}
+
+
 #pragma mark - Private
 
 - (void)setupToolbarItems

@@ -11,6 +11,9 @@
 #import <WebKit/WebKit.h>
 #import <PDFKit/PDFKit.h>
 #import "MPDocument.h"
+#import "MPDocumentKind.h"
+#import "MPPageScriptPermissions.h"
+#import <CoreServices/CoreServices.h>
 #import "MPPreviewBridge.h"
 #import "MPPreferences.h"
 
@@ -73,9 +76,16 @@
 
 - (void)openMarkdown:(NSString *)markdown
 {
-    NSURL *url = [self.directory URLByAppendingPathComponent:@"doc.md"];
-    [markdown writeToURL:url atomically:YES encoding:NSUTF8StringEncoding
-                   error:NULL];
+    [self openText:markdown named:@"doc.md"];
+}
+
+// Opens `text` saved under `name` in the test folder, through the document
+// controller, so the app's declared document types pick the document's kind.
+- (void)openText:(NSString *)text named:(NSString *)name
+{
+    NSURL *url = [self.directory URLByAppendingPathComponent:name];
+    [text writeToURL:url atomically:YES encoding:NSUTF8StringEncoding
+               error:NULL];
 
     XCTestExpectation *opened = [self expectationWithDescription:@"opened"];
     NSDocumentController *controller =
@@ -154,7 +164,327 @@
 }
 
 
+// Clicks the middle of the preview as the reader would: mouse events
+// delivered to the web view, which WebKit marks trusted.
+- (void)clickPreviewCentre
+{
+    WKWebView *preview = self.document.preview;
+    NSRect bounds = preview.bounds;
+    NSPoint point = [preview convertPoint:NSMakePoint(NSMidX(bounds),
+                                                      NSMidY(bounds))
+                                   toView:nil];
+    NSInteger window = preview.window.windowNumber;
+    NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+        location:point modifierFlags:0
+        timestamp:[NSProcessInfo processInfo].systemUptime
+        windowNumber:window context:nil eventNumber:0 clickCount:1
+        pressure:1.0];
+    NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+        location:point modifierFlags:0
+        timestamp:[NSProcessInfo processInfo].systemUptime
+        windowNumber:window context:nil eventNumber:0 clickCount:1
+        pressure:0.0];
+    [preview mouseDown:down];
+    [preview mouseUp:up];
+}
+
+// Closes any document opened at `url` when the test ends.
+- (void)closeDocumentAtURLOnTeardown:(NSURL *)url
+{
+    [self addTeardownBlock:^{
+        for (NSDocument *document in
+                [NSDocumentController sharedDocumentController].documents)
+        {
+            if ([document.fileURL.path isEqualToString:url.path])
+                [document close];
+        }
+    }];
+}
+
+
 #pragma mark - Tests
+
+- (void)testHTMLDocumentIsShownAsWrittenAndRunsItsScripts
+{
+    // The page lives in site/; the test folder above it is outside it.
+    NSURL *site = [self.directory URLByAppendingPathComponent:@"site"
+                                                  isDirectory:YES];
+    [[NSFileManager defaultManager] createDirectoryAtURL:site
+                             withIntermediateDirectories:YES attributes:nil
+                                                   error:NULL];
+    [@"window.outsideRan = true;" writeToURL:
+        [self.directory URLByAppendingPathComponent:@"outside.js"]
+        atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    [@"document.getElementById('beside').textContent = 'ran';"
+        writeToURL:[site URLByAppendingPathComponent:@"app.js"]
+        atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    NSString *outside = @"../outside.js";
+    [self openText:[NSString stringWithFormat:
+        @"<!DOCTYPE html><html><head><title>Page</title></head><body>"
+        @"<h1 id=\"inline\">waiting</h1><p id=\"beside\">waiting</p>"
+        @"<script>document.getElementById('inline').textContent = 'ran';"
+        @"</script><script src=\"app.js\"></script>"
+        @"<script src=\"%@\"></script></body></html>", outside]
+             named:@"site/page.html"];
+
+    XCTAssertFalse(self.document.kind.isMarkdown);
+    XCTAssertNotNil(self.document.kind.previewPage,
+                    @"public.html must open as an HTML page document");
+    NSDictionary *state = [self evaluateInPage:
+        @"({inline: document.getElementById('inline').textContent,"
+        @"  beside: document.getElementById('beside').textContent,"
+        @"  outside: !!window.outsideRan,"
+        @"  macdownAssets: document.querySelectorAll("
+        @"      '[href^=\"x-macdown-asset\"], [src^=\"x-macdown-asset\"]')"
+        @"      .length,"
+        @"  title: document.title,"
+        @"  rootSize: getComputedStyle(document.documentElement).fontSize})"];
+    XCTAssertEqualObjects(state[@"inline"], @"ran",
+                          @"the page's inline script did not run");
+    XCTAssertEqualObjects(state[@"beside"], @"ran",
+                          @"the page's own script file did not run");
+    XCTAssertEqualObjects(state[@"outside"], @NO,
+                          @"the page loaded a file outside its folder");
+    XCTAssertEqualObjects(state[@"macdownAssets"], @0,
+                          @"MacDown's template or assets wrapped the page");
+    XCTAssertEqualObjects(state[@"title"], @"Page");
+    XCTAssertEqualObjects(state[@"rootSize"], @"16px",
+                          @"MacDown's 12px default reached the page");
+}
+
+// Writes a page that reports whether its scripts ran, marked as a download
+// when `downloaded` is YES, and returns its URL.
+- (NSURL *)writeReportingPageNamed:(NSString *)name
+                        downloaded:(BOOL)downloaded
+{
+    NSURL *url = [self.directory URLByAppendingPathComponent:name];
+    [@"<!DOCTYPE html><html><body><p id=\"state\">off</p><script>"
+     @"document.getElementById('state').textContent = 'on';</script>"
+     @"</body></html>" writeToURL:url atomically:YES
+                         encoding:NSUTF8StringEncoding error:NULL];
+    if (downloaded)
+    {
+        NSDictionary *properties = @{
+            (__bridge NSString *)kLSQuarantineTypeKey:
+                (__bridge NSString *)kLSQuarantineTypeWebDownload,
+            (__bridge NSString *)kLSQuarantineAgentNameKey: @"MacDownTests",
+        };
+        NSError *error = nil;
+        XCTAssertTrue([url setResourceValue:properties
+                                     forKey:NSURLQuarantinePropertiesKey
+                                      error:&error], @"%@", error);
+    }
+    return url;
+}
+
+- (void)openURL:(NSURL *)url
+{
+    XCTestExpectation *opened = [self expectationWithDescription:@"opened"];
+    [[NSDocumentController sharedDocumentController]
+        openDocumentWithContentsOfURL:url display:YES completionHandler:
+        ^(NSDocument *document, BOOL alreadyOpen, NSError *error) {
+            XCTAssertNil(error);
+            self.document = (MPDocument *)document;
+            [opened fulfill];
+        }];
+    [self waitForExpectations:@[opened] timeout:10.0];
+    [self waitUntilPreviewReady];
+}
+
+- (void)waitUntilPreviewReady
+{
+    [self waitUntil:^BOOL(MPDocumentPreviewTests *test) {
+        return test.document.isPreviewReady && !test.document.preview.loading;
+    }];
+}
+
+- (NSString *)pageScriptState
+{
+    return [self evaluateInPage:
+        @"document.getElementById('state').textContent"];
+}
+
+- (NSMenuItem *)allowJavaScriptItem
+{
+    NSMenuItem *item = [[NSMenuItem alloc]
+        initWithTitle:@"Allow JavaScript"
+               action:@selector(toggleAllowJavaScript:) keyEquivalent:@""];
+    [self.document validateUserInterfaceItem:item];
+    return item;
+}
+
+- (void)testDownloadedPageOpensWithScriptsOffAndTheToggleIsRemembered
+{
+    NSURL *url = [self writeReportingPageNamed:@"downloaded.html"
+                                    downloaded:YES];
+    [self openURL:url];
+    XCTAssertFalse(self.document.pageScriptsAllowed);
+    XCTAssertEqualObjects([self pageScriptState], @"off",
+                          @"a downloaded page ran before the reader allowed it");
+    XCTAssertEqual(self.allowJavaScriptItem.state, NSControlStateValueOff);
+
+    [self.document toggleAllowJavaScript:nil];
+    [self waitUntil:^BOOL(MPDocumentPreviewTests *test) {
+        return test.document.isPreviewReady
+            && [[test pageScriptState] isEqualToString:@"on"];
+    }];
+    XCTAssertEqual(self.allowJavaScriptItem.state, NSControlStateValueOn);
+    XCTAssertEqualObjects([[[MPPageScriptPermissions alloc] init]
+                           recordedChoiceForFileAtURL:url], @YES,
+                          @"the reader's choice must be kept on the file");
+
+    // Opened again, the file keeps the reader's choice over its quarantine.
+    [self.document close];
+    self.document = nil;
+    [self openURL:url];
+    XCTAssertTrue(self.document.pageScriptsAllowed);
+    XCTAssertEqualObjects([self pageScriptState], @"on");
+}
+
+- (void)testLocalPageRunsScriptsAndCanBeTurnedOff
+{
+    NSURL *url = [self writeReportingPageNamed:@"local.html" downloaded:NO];
+    [self openURL:url];
+    XCTAssertEqualObjects([self pageScriptState], @"on");
+
+    [self.document toggleAllowJavaScript:nil];
+    [self waitUntil:^BOOL(MPDocumentPreviewTests *test) {
+        return test.document.isPreviewReady
+            && [[test pageScriptState] isEqualToString:@"off"];
+    }];
+    XCTAssertEqualObjects([[[MPPageScriptPermissions alloc] init]
+                           recordedChoiceForFileAtURL:url], @NO);
+}
+
+- (void)testSavingKeepsTheReadersChoice
+{
+    NSURL *url = [self writeReportingPageNamed:@"saved.html" downloaded:NO];
+    [self openURL:url];
+    [self.document toggleAllowJavaScript:nil];
+    [self waitUntilPreviewReady];
+
+    [self.document.editor insertText:@"<!-- edited -->"
+                    replacementRange:NSMakeRange(0, 0)];
+    XCTestExpectation *saved = [self expectationWithDescription:@"saved"];
+    [self.document saveToURL:url ofType:@"public.html"
+            forSaveOperation:NSSaveOperation
+           completionHandler:^(NSError *error) {
+        XCTAssertNil(error);
+        [saved fulfill];
+    }];
+    [self waitForExpectations:@[saved] timeout:10.0];
+
+    NSString *written = [NSString stringWithContentsOfURL:url
+        encoding:NSUTF8StringEncoding error:NULL];
+    XCTAssertTrue([written hasPrefix:@"<!-- edited -->"], @"%@", written);
+    XCTAssertEqualObjects([[[MPPageScriptPermissions alloc] init]
+                           recordedChoiceForFileAtURL:url], @NO,
+                          @"saving replaced the file and lost the choice");
+}
+
+- (void)testSavingAsElsewhereTakesTheReadersChoiceAlong
+{
+    NSURL *url = [self writeReportingPageNamed:@"original.html"
+                                    downloaded:NO];
+    NSURL *copy = [self.directory URLByAppendingPathComponent:@"copy.html"];
+    [self openURL:url];
+    [self.document toggleAllowJavaScript:nil];
+    [self waitUntilPreviewReady];
+
+    XCTestExpectation *saved = [self expectationWithDescription:@"saved as"];
+    [self.document saveToURL:copy ofType:@"public.html"
+            forSaveOperation:NSSaveAsOperation
+           completionHandler:^(NSError *error) {
+        XCTAssertNil(error);
+        [saved fulfill];
+    }];
+    [self waitForExpectations:@[saved] timeout:10.0];
+
+    XCTAssertEqualObjects([[[MPPageScriptPermissions alloc] init]
+                           recordedChoiceForFileAtURL:copy], @NO,
+                          @"the saved copy must keep scripts off");
+}
+
+static NSMenuItem *MPFindMenuItem(NSMenu *menu, SEL action)
+{
+    for (NSMenuItem *item in menu.itemArray)
+    {
+        if (item.action == action)
+            return item;
+        NSMenuItem *found = MPFindMenuItem(item.submenu, action);
+        if (found)
+            return found;
+    }
+    return nil;
+}
+
+- (void)testViewMenuOffersAllowJavaScript
+{
+    NSMenuItem *item =
+        MPFindMenuItem(NSApp.mainMenu, @selector(toggleAllowJavaScript:));
+    XCTAssertNotNil(item, @"the app's menu has no Allow JavaScript item");
+    XCTAssertNil(item.target, @"it must go to the active document");
+    XCTAssertEqualObjects(item.menu.title, @"View");
+}
+
+- (void)testAllowJavaScriptIsUnavailableForMarkdown
+{
+    [self openMarkdown:@"# Title\n"];
+    NSMenuItem *item = [[NSMenuItem alloc]
+        initWithTitle:@"Allow JavaScript"
+               action:@selector(toggleAllowJavaScript:) keyEquivalent:@""];
+    XCTAssertFalse([self.document validateUserInterfaceItem:item]);
+    XCTAssertGreaterThan(item.toolTip.length, 0,
+                         @"a greyed item must say what it needs");
+    XCTAssertEqual(item.state, NSControlStateValueOff);
+}
+
+- (void)testScriptedClickInAnHTMLDocumentOpensNothingButTheReadersDoes
+{
+    // A missing link target is created when this preference is on, so the
+    // file's appearance shows that the link was followed. Neither outcome
+    // involves a modal alert or another application.
+    [self setPreference:@"createFileForLinkTarget" to:@YES];
+    NSURL *target = [self.directory URLByAppendingPathComponent:@"created.md"];
+    [self closeDocumentAtURLOnTeardown:target];
+
+    // The #1050 proof of concept, in a document whose scripts now run.
+    [self openText:
+        @"<!DOCTYPE html><html><body style=\"margin: 0\">"
+        @"<a id=\"l\" href=\"created.md\" style=\"position: fixed;"
+        @" inset: 0; display: block\">created</a>"
+        @"<script>document.getElementById('l').click();"
+        @" setTimeout(function () { document.getElementById('l').click(); },"
+        @" 50); window.clicked = true;</script></body></html>"
+             named:@"page.html"];
+    XCTAssertEqualObjects([self evaluateInPage:@"!!window.clicked"], @YES);
+    [[NSRunLoop currentRunLoop] runUntilDate:
+        [NSDate dateWithTimeIntervalSinceNow:1.0]];
+    XCTAssertFalse([[NSFileManager defaultManager]
+                    fileExistsAtPath:target.path],
+                   @"a page script followed a link for the reader (#1050)");
+
+    [self clickPreviewCentre];
+    [self waitUntil:^BOOL(MPDocumentPreviewTests *test) {
+        return [[NSFileManager defaultManager] fileExistsAtPath:target.path];
+    }];
+}
+
+- (void)testMarkdownLinkActivationStillOpens
+{
+    // The strict policy keeps trusting link activations: scripts cannot run
+    // there, so each one is the reader's.
+    [self setPreference:@"createFileForLinkTarget" to:@YES];
+    NSURL *target = [self.directory URLByAppendingPathComponent:@"next.md"];
+    [self closeDocumentAtURLOnTeardown:target];
+    [self openMarkdown:
+        @"<a href=\"next.md\" style=\"position: fixed; inset: 0;"
+        @" display: block\">next</a>\n"];
+    [self clickPreviewCentre];
+    [self waitUntil:^BOOL(MPDocumentPreviewTests *test) {
+        return [[NSFileManager defaultManager] fileExistsAtPath:target.path];
+    }];
+}
 
 - (void)testRawHTMLRendersButDocumentScriptsDoNotRun
 {

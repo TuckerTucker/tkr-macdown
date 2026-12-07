@@ -7,6 +7,9 @@
 //  only logging it. Fixtures are real files and symlinks in a temporary
 //  folder; the editable types come from the app's own Info.plist.
 //
+//  Also tests seeding the data directory with the bundled Styles and Themes:
+//  the source is the app bundle itself, the target a temporary folder.
+//
 
 #import <XCTest/XCTest.h>
 #import "MPErrorPresenting.h"
@@ -221,9 +224,37 @@
 
 - (void)testFileMacDownDoesNotEditIsRefused
 {
-    NSString *path = [self fileNamed:@"page.html"];
+    NSString *path = [self fileNamed:@"picture.png"];
     NSError *error = [self refusalForTarget:[self fileURLStringForPath:path]];
     XCTAssertEqual(error.code, MPOpenRequestErrorUnsupportedType);
+}
+
+// MacDown edits HTML, but showing a page runs its scripts; a link from
+// another app or a website must not be able to do that (ADR-005).
+- (void)testWebPageIsRefusedThoughMacDownEditsIt
+{
+    MPOpenRequest *request = [[MPOpenRequest alloc]
+        initWithInfoDictionary:[NSBundle mainBundle].infoDictionary
+        refusedTypeIdentifiers:@[@"public.html"]];
+    for (NSString *name in @[@"page.html", @"page.htm", @"PAGE.HTML"])
+    {
+        NSString *path = [self fileNamed:name];
+        NSError *error = nil;
+        XCTAssertNil([request fileURLForTarget:[self fileURLStringForPath:path]
+                                         error:&error], @"%@", name);
+        XCTAssertEqual(error.code, MPOpenRequestErrorUnsupportedType);
+        XCTAssertTrue([error.localizedRecoverySuggestion
+                       containsString:@"scripts"], @"%@",
+                      error.localizedRecoverySuggestion);
+    }
+    NSString *note = [self fileNamed:@"note.md"];
+    XCTAssertNotNil([request fileURLForTarget:[self fileURLStringForPath:note]
+                                        error:NULL],
+                    @"refusing pages must not refuse Markdown");
+    XCTAssertNotNil([self.request
+        fileURLForTarget:[self fileURLStringForPath:[self fileNamed:@"p.html"]]
+                   error:NULL],
+        @"without a refusal, HTML is a type MacDown edits");
 }
 
 // MacDown can view any data (a Viewer-role public.data entry); that must not
@@ -278,6 +309,165 @@
                           MPOpenRequestErrorDomain);
     XCTAssertEqual(presenter.errors.firstObject.code,
                    MPOpenRequestErrorNotAFile);
+}
+
+
+- (void)testControllerRefusesWebPagesFromLinks
+{
+    MPMainController *controller = [[MPMainController alloc]
+        initWithInfoDictionary:[NSBundle mainBundle].infoDictionary];
+    MPRecordingErrorPresenter *presenter =
+        [[MPRecordingErrorPresenter alloc] init];
+    controller.errorPresenter = presenter;
+    NSString *path = [self fileNamed:@"page.html"];
+    // Encoded the way the existing link tests send it: the whole file URL
+    // as one query value.
+    NSMutableCharacterSet *allowed =
+        [NSCharacterSet URLQueryAllowedCharacterSet].mutableCopy;
+    [allowed removeCharactersInString:@":/?&=#+"];
+    NSString *target = [[self fileURLStringForPath:path]
+        stringByAddingPercentEncodingWithAllowedCharacters:allowed];
+
+    [controller handleOpenRequest:
+        [@"x-macdown://open?url=" stringByAppendingString:target]];
+
+    XCTAssertEqual(presenter.errors.count, 1u,
+                   @"the app must refuse a page sent by a link");
+    XCTAssertEqual(presenter.errors.firstObject.code,
+                   MPOpenRequestErrorUnsupportedType);
+    for (NSDocument *document in
+            [NSDocumentController sharedDocumentController].documents)
+    {
+        XCTAssertNotEqualObjects(document.fileURL.path.lastPathComponent,
+                                 @"page.html", @"the page was opened");
+    }
+}
+
+
+#pragma mark - Seeding the data directory
+
+- (MPMainController *)controller
+{
+    return [[MPMainController alloc] initWithInfoDictionary:@{}];
+}
+
+- (NSString *)seedRoot
+{
+    return [self.directory stringByAppendingPathComponent:@"Data"];
+}
+
+- (void)seed
+{
+    [[self controller] seedDataDirectory:[self seedRoot]
+                              fromBundle:[NSBundle mainBundle]
+                             fileManager:[NSFileManager defaultManager]];
+}
+
+- (NSArray<NSString *> *)sortedContentsOfDirectory:(NSString *)path
+{
+    NSArray *names = [[NSFileManager defaultManager]
+        contentsOfDirectoryAtPath:path error:NULL];
+    return [names sortedArrayUsingSelector:@selector(compare:)];
+}
+
+- (NSArray<NSString *> *)bundledContentsOfDirectory:(NSString *)name
+{
+    NSURL *url = [[NSBundle mainBundle] URLForResource:name
+                                         withExtension:@""];
+    XCTAssertNotNil(url, @"the app bundle must contain %@", name);
+    return [self sortedContentsOfDirectory:url.path];
+}
+
+// Every seeded file's path, mapped to its modification date.
+- (NSDictionary<NSString *, NSDate *> *)modificationDatesUnder:(NSString *)root
+{
+    NSFileManager *manager = [NSFileManager defaultManager];
+    NSMutableDictionary *dates = [NSMutableDictionary dictionary];
+    for (NSString *name in @[@"Styles", @"Themes"])
+    {
+        NSString *dir = [root stringByAppendingPathComponent:name];
+        for (NSString *file in [self sortedContentsOfDirectory:dir])
+        {
+            NSString *path = [dir stringByAppendingPathComponent:file];
+            NSDictionary *attributes =
+                [manager attributesOfItemAtPath:path error:NULL];
+            dates[path] = attributes.fileModificationDate;
+        }
+    }
+    return [dates copy];
+}
+
+- (void)testSeedingAnAbsentRootCopiesBothFolders
+{
+    NSString *root = [self seedRoot];
+    XCTAssertFalse([[NSFileManager defaultManager] fileExistsAtPath:root]);
+
+    [self seed];
+
+    for (NSString *name in @[@"Styles", @"Themes"])
+    {
+        NSString *path = [root stringByAppendingPathComponent:name];
+        NSArray *expected = [self bundledContentsOfDirectory:name];
+        XCTAssertGreaterThan(expected.count, 0u, @"%@", name);
+        XCTAssertEqualObjects([self sortedContentsOfDirectory:path], expected,
+                              @"%@", name);
+    }
+    NSFileManager *manager = [NSFileManager defaultManager];
+    XCTAssertTrue([manager fileExistsAtPath:
+        [root stringByAppendingPathComponent:@"Themes/Tomorrow.style"]]);
+    XCTAssertTrue([manager fileExistsAtPath:
+        [root stringByAppendingPathComponent:@"Styles/GitHub2.css"]]);
+}
+
+// The discriminating case: an existing install gains the new theme while
+// the user's edited copy of a bundled one is left exactly as it was.
+- (void)testSeedingKeepsEditedFilesAndAddsMissingOnes
+{
+    NSFileManager *manager = [NSFileManager defaultManager];
+    NSString *themes =
+        [[self seedRoot] stringByAppendingPathComponent:@"Themes"];
+    XCTAssertTrue([manager createDirectoryAtPath:themes
+                     withIntermediateDirectories:YES attributes:nil
+                                           error:NULL]);
+    NSString *tomorrow =
+        [themes stringByAppendingPathComponent:@"Tomorrow.style"];
+    NSData *edited =
+        [@"/* edited by the user */\n" dataUsingEncoding:NSUTF8StringEncoding];
+    XCTAssertTrue([edited writeToFile:tomorrow atomically:YES]);
+    NSString *mouPaper =
+        [themes stringByAppendingPathComponent:@"Mou Paper.style"];
+    XCTAssertFalse([manager fileExistsAtPath:mouPaper]);
+
+    [self seed];
+
+    XCTAssertTrue([manager fileExistsAtPath:mouPaper],
+                  @"a newly bundled theme must reach an existing install");
+    XCTAssertEqualObjects([NSData dataWithContentsOfFile:tomorrow], edited,
+                          @"an edited theme must never be overwritten");
+    XCTAssertEqualObjects([self sortedContentsOfDirectory:themes],
+                          [self bundledContentsOfDirectory:@"Themes"]);
+}
+
+- (void)testSeedingTwiceChangesNothing
+{
+    NSString *root = [self seedRoot];
+    [self seed];
+
+    NSString *tomorrow =
+        [root stringByAppendingPathComponent:@"Themes/Tomorrow.style"];
+    NSData *edited =
+        [@"/* edited by the user */\n" dataUsingEncoding:NSUTF8StringEncoding];
+    XCTAssertTrue([edited writeToFile:tomorrow atomically:YES]);
+
+    NSDictionary *before = [self modificationDatesUnder:root];
+    XCTAssertGreaterThan(before.count, 0u);
+
+    [self seed];
+
+    NSDictionary *after = [self modificationDatesUnder:root];
+    XCTAssertEqualObjects(after, before,
+                          @"a second seed must neither add nor touch a file");
+    XCTAssertEqualObjects([NSData dataWithContentsOfFile:tomorrow], edited);
 }
 
 @end

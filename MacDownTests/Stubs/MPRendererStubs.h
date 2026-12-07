@@ -13,6 +13,7 @@
 
 #import <Foundation/Foundation.h>
 #import "MPRenderer.h"
+#import "MPDocumentKind.h"
 
 
 /**
@@ -31,6 +32,9 @@
 
 /** Value returned from @c rendererLoading. Defaults to @c NO. */
 @property (nonatomic, assign) BOOL loading;
+
+/** Value returned from @c rendererDocumentKind:. Defaults to Markdown. */
+@property (nonatomic, strong) id<MPDocumentKind> documentKind;
 
 @end
 

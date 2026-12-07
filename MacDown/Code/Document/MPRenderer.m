@@ -17,6 +17,7 @@
 #import "NSString+Lookup.h"
 #import "MPUtilities.h"
 #import "MPAsset.h"
+#import "MPDocumentKind.h"
 #import "MPPreferences.h"
 
 // MathJax 3 is vendored under Resources/MathJax (see VERSION there for the
@@ -245,6 +246,9 @@ NS_INLINE BOOL MPAreNilableStringsEqual(NSString *s1, NSString *s2)
 @property (readonly) NSArray *mermaidStylesheets;
 @property (readonly) NSArray *mermaidScripts;
 @property (readonly) NSArray *graphvizScripts;
+@property (readonly) id<MPPreviewBody> previewBody;
+@property (readonly) id<MPPreviewPage> previewPage;
+@property (readonly) NSArray *previewBodyStylesheets;
 @property (readonly) NSArray *stylesheets;
 @property (readonly) NSArray *scripts;
 @property (copy) NSString *currentHtml;
@@ -529,11 +533,36 @@ NS_INLINE void MPFreeHTMLRenderer(hoedown_renderer *htmlRenderer)
     return scripts;
 }
 
+// Non-nil when the document is not Markdown and draws its own body.
+- (id<MPPreviewBody>)previewBody
+{
+    return [self.dataSource rendererDocumentKind:self].previewBody;
+}
+
+// Non-nil when the document is itself a web page, shown as written.
+- (id<MPPreviewPage>)previewPage
+{
+    return [self.dataSource rendererDocumentKind:self].previewPage;
+}
+
+- (NSArray *)previewBodyStylesheets
+{
+    NSMutableArray *stylesheets = [NSMutableArray array];
+    for (NSURL *url in self.previewBody.stylesheetURLs)
+        [stylesheets addObject:[MPStyleSheet CSSWithURL:url]];
+    return stylesheets;
+}
+
 - (NSArray *)stylesheets
 {
     id<MPRendererDelegate> delegate = self.delegate;
 
     NSMutableArray *stylesheets = [self.baseStylesheets mutableCopy];
+    if (self.previewBody)
+    {
+        [stylesheets addObjectsFromArray:self.previewBodyStylesheets];
+        return stylesheets;
+    }
     if ([delegate rendererHasSyntaxHighlighting:self])
     {
         [stylesheets addObjectsFromArray:self.prismStylesheets];
@@ -557,6 +586,8 @@ NS_INLINE void MPFreeHTMLRenderer(hoedown_renderer *htmlRenderer)
 {
     id<MPRendererDelegate> d = self.delegate;
     NSMutableArray *scripts = [NSMutableArray array];
+    if (self.previewBody)
+        return scripts;
     if (self.rendererFlags & HOEDOWN_HTML_USE_TASK_LIST)
     {
         NSURL *url = MPExtensionURL(@"tasklist", @"js");
@@ -634,6 +665,10 @@ NS_INLINE void MPFreeHTMLRenderer(hoedown_renderer *htmlRenderer)
 
 - (void)parseIfPreferencesChanged
 {
+    // The Markdown preferences compared below do not reach a preview body
+    // or page.
+    if (self.previewBody || self.previewPage)
+        return;
     id<MPRendererDelegate> delegate = self.delegate;
     if ([delegate rendererExtensions:self] != self.extensions
             || [delegate rendererHasSmartyPants:self] != self.smartypants
@@ -646,7 +681,20 @@ NS_INLINE void MPFreeHTMLRenderer(hoedown_renderer *htmlRenderer)
 
 - (void)parseMarkdown:(NSString *)markdown {
     [self.currentLanguages removeAllObjects];
-    
+
+    id<MPPreviewPage> previewPage = self.previewPage;
+    if (previewPage)
+    {
+        self.currentHtml = [previewPage pageHTMLForText:markdown ?: @""];
+        return;
+    }
+    id<MPPreviewBody> previewBody = self.previewBody;
+    if (previewBody)
+    {
+        self.currentHtml = [previewBody bodyHTMLForText:markdown ?: @""];
+        return;
+    }
+
     id<MPRendererDelegate> delegate = self.delegate;
     int extensions = [delegate rendererExtensions:self];
     BOOL smartypants = [delegate rendererHasSmartyPants:self];
@@ -679,6 +727,10 @@ NS_INLINE void MPFreeHTMLRenderer(hoedown_renderer *htmlRenderer)
 
 - (void)renderIfPreferencesChanged
 {
+    // No preview preference reaches a page drawn as written; reloading it
+    // would only restart its scripts.
+    if (self.previewPage)
+        return;
     BOOL changed = NO;
     id<MPRendererDelegate> d = self.delegate;
     if ([d rendererHasSyntaxHighlighting:self] != self.syntaxHighlighting)
@@ -705,11 +757,16 @@ NS_INLINE void MPFreeHTMLRenderer(hoedown_renderer *htmlRenderer)
     id<MPRendererDelegate> delegate = self.delegate;
 
     // Preview HTML: every bundled/user asset is referenced through the
-    // preview's asset scheme, and no script is inlined.
-    NSString *title = [self.dataSource rendererHTMLTitle:self];
-    NSString *html = MPGetHTML(
-        title, self.currentHtml, self.stylesheets, MPAssetPreviewLink,
-        self.scripts, MPAssetPreviewLink);
+    // preview's asset scheme, and no script is inlined. A page is shown as
+    // written, outside MacDown's template.
+    NSString *html = self.currentHtml ?: @"";
+    if (!self.previewPage)
+    {
+        NSString *title = [self.dataSource rendererHTMLTitle:self];
+        html = MPGetHTML(
+            title, self.currentHtml, self.stylesheets, MPAssetPreviewLink,
+            self.scripts, MPAssetPreviewLink);
+    }
     [delegate renderer:self didProduceHTMLOutput:html];
 
     self.styleName = [delegate rendererStyleName:self];
@@ -723,6 +780,10 @@ NS_INLINE void MPFreeHTMLRenderer(hoedown_renderer *htmlRenderer)
 - (NSString *)HTMLForExportWithStyles:(BOOL)withStyles
                          highlighting:(BOOL)withHighlighting
 {
+    // A page exports as written: MacDown's styles and scripts are not its own.
+    if (self.previewPage)
+        return self.currentHtml ?: @"";
+
     MPAssetOption stylesOption = MPAssetNone;
     MPAssetOption scriptsOption = MPAssetNone;
     NSMutableArray *styles = [NSMutableArray array];
@@ -732,6 +793,15 @@ NS_INLINE void MPFreeHTMLRenderer(hoedown_renderer *htmlRenderer)
     {
         stylesOption = MPAssetEmbedded;
         [styles addObjectsFromArray:self.baseStylesheets];
+        [styles addObjectsFromArray:self.previewBodyStylesheets];
+    }
+    if (self.previewBody)
+    {
+        // A preview body is static HTML: no highlighting, diagram or
+        // MathJax script applies to it.
+        NSString *title = [self.dataSource rendererHTMLTitle:self] ?: @"";
+        return MPGetHTML(title, self.currentHtml, styles, stylesOption,
+                         scripts, scriptsOption);
     }
     if (withHighlighting)
     {
