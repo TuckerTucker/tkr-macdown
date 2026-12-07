@@ -9,9 +9,7 @@ static NSString * const kMPPreviewBridgeHandlerName = @"macdown";
 
 // Runs at document start in the isolated world. DOM events cross worlds, so
 // the page's MathJax configuration announces completion with a DOM event and
-// never touches a native handler itself. The zero-specificity root font size
-// keeps the 12px default the legacy preview had, for styles that set none.
-// Scroll events are already coalesced to one per frame, and an extra
+// never touches a native handler itself. Scroll events are already coalesced to one per frame, and an extra
 // requestAnimationFrame throttle would stall in windows that are not visible.
 //
 // Native code scrolls the page only through macdownScrollTo, which remembers
@@ -23,9 +21,6 @@ static NSString * const kMPPreviewBridgeHandlerName = @"macdown";
 // reader's.
 static NSString * const kMPPreviewBridgeScript =
     @"(function () {\n"
-    @"  var style = document.createElement('style');\n"
-    @"  style.textContent = ':where(:root) { font-size: 12px; }';\n"
-    @"  document.documentElement.appendChild(style);\n"
     @"  var post = function (event, value) {\n"
     @"    window.webkit.messageHandlers.macdown.postMessage(\n"
     @"        {event: event, value: value || 0});\n"
@@ -46,6 +41,49 @@ static NSString * const kMPPreviewBridgeScript =
     @"    nativeTop = null;\n"
     @"    post(fromNative ? 'scroll' : 'user-scroll', top);\n"
     @"  }, {passive: true});\n"
+    @"})();\n";
+
+// The zero-specificity root font size keeps the 12px default the legacy
+// preview had, for styles that set none.
+static NSString * const kMPPreviewRootFontSizeScript =
+    @"(function () {\n"
+    @"  var style = document.createElement('style');\n"
+    @"  style.textContent = ':where(:root) { font-size: 12px; }';\n"
+    @"  document.documentElement.appendChild(style);\n"
+    @"})();\n";
+
+// Installed for pages whose own scripts run (ADR-005). WebKit reports a
+// scripted .click() as a link activation, so the navigation type alone
+// cannot say the reader asked to leave the page. This listener can: it runs
+// in the isolated world, capturing on window before any page listener, and
+// reads isTrusted, which is true only for input from the reader (a click,
+// or Return on a focused link). Middle clicks arrive as auxclick. The URL is
+// resolved here so native code compares it with the navigation's URL.
+static NSString * const kMPPreviewLinkActivationScript =
+    @"(function () {\n"
+    @"  var XLINK = 'http://www.w3.org/1999/xlink';\n"
+    @"  var report = function (e) {\n"
+    @"    if (!e.isTrusted)\n"
+    @"      return;\n"
+    @"    var node = e.target;\n"
+    @"    if (node && node.nodeType !== 1)\n"
+    @"      node = node.parentElement;\n"
+    @"    var link = node && node.closest ? node.closest('a, area') : null;\n"
+    @"    if (!link)\n"
+    @"      return;\n"
+    @"    var href = link.getAttribute('href');\n"
+    @"    if (href === null)\n"
+    @"      href = link.getAttributeNS(XLINK, 'href');\n"
+    @"    if (href === null)\n"
+    @"      return;\n"
+    @"    var url;\n"
+    @"    try { url = new URL(href, document.baseURI).href; }\n"
+    @"    catch (x) { return; }\n"
+    @"    window.webkit.messageHandlers.macdown.postMessage(\n"
+    @"        {event: 'link', url: url});\n"
+    @"  };\n"
+    @"  window.addEventListener('click', report, true);\n"
+    @"  window.addEventListener('auxclick', report, true);\n"
     @"})();\n";
 
 
@@ -72,6 +110,7 @@ static NSString * const kMPPreviewBridgeScript =
     if (!self)
         return nil;
     self.userContentController = c;
+    self.providesRootFontSize = YES;
     [c addScriptMessageHandler:self contentWorld:[self.class contentWorld]
                           name:kMPPreviewBridgeHandlerName];
     [self prepareForLoadRestoringScrollTop:0.0];
@@ -84,11 +123,20 @@ static NSString * const kMPPreviewBridgeScript =
     WKContentWorld *world = [self.class contentWorld];
     [controller removeAllUserScripts];
 
-    WKUserScript *bridge = [[WKUserScript alloc]
-        initWithSource:kMPPreviewBridgeScript
-         injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-      forMainFrameOnly:YES inContentWorld:world];
-    [controller addUserScript:bridge];
+    NSMutableArray<NSString *> *sources =
+        [NSMutableArray arrayWithObject:kMPPreviewBridgeScript];
+    if (self.providesRootFontSize)
+        [sources insertObject:kMPPreviewRootFontSizeScript atIndex:0];
+    if (self.reportsLinkActivations)
+        [sources addObject:kMPPreviewLinkActivationScript];
+    for (NSString *source in sources)
+    {
+        WKUserScript *script = [[WKUserScript alloc]
+            initWithSource:source
+             injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+          forMainFrameOnly:YES inContentWorld:world];
+        [controller addUserScript:script];
+    }
 
     if (scrollTop > 0.0)
     {
@@ -112,6 +160,22 @@ static NSString * const kMPPreviewBridgeScript =
     [controller removeScriptMessageHandlerForName:kMPPreviewBridgeHandlerName
                                      contentWorld:[self.class contentWorld]];
     self.userContentController = nil;
+}
+
++ (NSURL *)linkActivationURLFromMessageBody:(id)body
+{
+    if (![body isKindOfClass:[NSDictionary class]])
+        return nil;
+    id name = body[@"event"];
+    id string = body[@"url"];
+    if (![name isKindOfClass:[NSString class]]
+            || ![name isEqualToString:@"link"]
+            || ![string isKindOfClass:[NSString class]])
+        return nil;
+    NSURL *url = [NSURL URLWithString:string];
+    if (!url.scheme.length)
+        return nil;
+    return url;
 }
 
 + (BOOL)parseMessageBody:(id)body event:(MPPreviewBridgeEvent *)event
@@ -148,6 +212,13 @@ static NSString * const kMPPreviewBridgeScript =
     if (!message.frameInfo.isMainFrame
             || message.world != [self.class contentWorld])
         return;
+
+    NSURL *link = [self.class linkActivationURLFromMessageBody:message.body];
+    if (link)
+    {
+        [self.delegate previewBridgeDidReportUserActivationOfURL:link];
+        return;
+    }
 
     MPPreviewBridgeEvent event;
     CGFloat value = 0.0;

@@ -267,6 +267,19 @@ NS_INLINE NSString *MPDocumentKey(NSURL *url)
                               sourceIsMainFrame:(BOOL)sourceIsMainFrame
                                      currentURL:(NSURL *)currentURL
 {
+    return [self decisionForURL:url navigationType:type
+                    isMainFrame:isMainFrame
+              sourceIsMainFrame:sourceIsMainFrame activatedByUser:YES
+                     currentURL:currentURL];
+}
+
+- (MPPreviewNavigationDecision *)decisionForURL:(NSURL *)url
+                                 navigationType:(WKNavigationType)type
+                                    isMainFrame:(BOOL)isMainFrame
+                              sourceIsMainFrame:(BOOL)sourceIsMainFrame
+                                activatedByUser:(BOOL)activatedByUser
+                                     currentURL:(NSURL *)currentURL
+{
     MPPreviewNavigationDecision *cancel =
         MPDecision(MPPreviewNavigationActionCancel, nil);
 
@@ -305,7 +318,8 @@ NS_INLINE NSString *MPDocumentKey(NSURL *url)
         return MPDecision(MPPreviewNavigationActionAllow, nil);
     }
 
-    if (type != WKNavigationTypeLinkActivated || !sourceIsMainFrame)
+    if (type != WKNavigationTypeLinkActivated || !sourceIsMainFrame
+            || !activatedByUser)
         return cancel;
 
     if (fileURL)
@@ -327,6 +341,66 @@ NS_INLINE NSString *MPDocumentKey(NSURL *url)
         return cancel;
     // http, https, mailto, and app URL schemes (see rule 5 in the header).
     return MPDecision(MPPreviewNavigationActionOpen, url);
+}
+
+@end
+
+
+@interface MPPreviewLinkActivations ()
+@property NSTimeInterval lifetime;
+@property (copy) NSDate *(^clock)(void);
+@property (copy) NSString *latestURL;
+@property (strong) NSDate *latestDate;
+@end
+
+
+@implementation MPPreviewLinkActivations
+
+- (instancetype)initWithLifetime:(NSTimeInterval)lifetime
+                           clock:(NSDate *(^)(void))clock
+{
+    self = [super init];
+    if (!self)
+        return nil;
+    _lifetime = lifetime;
+    _clock = [clock copy];
+    return self;
+}
+
+- (instancetype)init
+{
+    return [self initWithLifetime:1.0 clock:^NSDate *{
+        return [NSDate date];
+    }];
+}
+
+- (void)recordActivationOfURL:(NSURL *)url
+{
+    self.latestURL = url.absoluteString;
+    self.latestDate = self.clock();
+}
+
+- (BOOL)consumeActivationOfURL:(NSURL *)url
+{
+    NSString *string = url.absoluteString;
+    if (!string.length || !self.latestURL
+            || ![string isEqualToString:self.latestURL])
+        return NO;
+    NSTimeInterval age =
+        [self.clock() timeIntervalSinceDate:self.latestDate];
+    if (age < 0.0 || age > self.lifetime)
+    {
+        [self reset];
+        return NO;
+    }
+    [self reset];
+    return YES;
+}
+
+- (void)reset
+{
+    self.latestURL = nil;
+    self.latestDate = nil;
 }
 
 @end

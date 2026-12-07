@@ -45,9 +45,10 @@ typedef NS_ENUM(NSUInteger, MPCodeBlockAccessoryType)
 - (NSString *)rendererMarkdown:(MPRenderer *)renderer;
 - (NSString *)rendererHTMLTitle:(MPRenderer *)renderer;
 
-/// What the text is. A kind with a preview body draws the preview itself,
-/// and none of the Markdown pipeline (extensions, front matter, TOC,
-/// highlighting, diagrams, MathJax) applies to it.
+/// What the text is. A kind with a preview body or page draws the preview
+/// itself, and none of the Markdown pipeline (extensions, front matter, TOC,
+/// highlighting, diagrams, MathJax) applies to it. A page is also produced
+/// and exported as written, outside MacDown's template and styles.
 - (id<MPDocumentKind>)rendererDocumentKind:(MPRenderer *)renderer;
 
 @end

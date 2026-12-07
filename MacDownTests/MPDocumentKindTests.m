@@ -75,8 +75,29 @@
         id<MPDocumentKind> kind = [registry kindForTypeIdentifier:type];
         XCTAssertTrue(kind.isMarkdown, @"%@", type);
         XCTAssertNil(kind.previewBody, @"%@", type);
+        XCTAssertNil(kind.previewPage, @"%@", type);
     }
     XCTAssertTrue([registry kindForTypeIdentifier:nil].isMarkdown);
+}
+
+- (void)testHTMLIsAPageThatRunsItsScripts
+{
+    MPDocumentKindRegistry *registry = [MPDocumentKindRegistry defaultRegistry];
+    id<MPDocumentKind> html = [registry kindForTypeIdentifier:@"public.html"];
+    XCTAssertEqualObjects(html.typeIdentifier, @"public.html");
+    XCTAssertFalse(html.isMarkdown);
+    XCTAssertNil(html.previewBody, @"a page is not drawn inside MacDown's");
+    XCTAssertNotNil(html.previewPage);
+    XCTAssertTrue(html.previewPage.runsScripts);
+    XCTAssertEqualObjects([html.previewPage pageHTMLForText:@"<p>as is</p>"],
+                          @"<p>as is</p>");
+
+    XCTAssertNil([registry kindForTypeIdentifier:@"public.json"].previewPage,
+                 @"data is drawn inside MacDown's page");
+    XCTAssertEqualObjects([registry typeIdentifiersRunningScripts],
+                          @[@"public.html"]);
+    XCTAssertTrue([registry kindForTypeIdentifier:@"public.xhtml"].isMarkdown,
+                  @"XHTML is not HTML (public.xhtml does not conform)");
 }
 
 // The stale-tree memory is per document; two JSON documents must not share it.
@@ -236,6 +257,52 @@
     XCTAssertTrue([renderer.currentHtml containsString:@"<h1"]);
 }
 
+- (void)testPageIsProducedAndExportedAsWritten
+{
+    [self pinDefaultHTMLTemplate];
+    MPTestRendererDataSource *dataSource =
+        [[MPTestRendererDataSource alloc] init];
+    MPTestRendererDelegate *delegate = [[MPTestRendererDelegate alloc] init];
+    delegate.styleName = @"GitHub2";
+    dataSource.htmlTitle = @"title";
+    MPRenderer *renderer = [self rendererForKind:
+        [[MPDocumentKindRegistry defaultRegistry]
+            kindForTypeIdentifier:@"public.html"]
+                                      dataSource:dataSource delegate:delegate];
+    NSString *page = @"<!DOCTYPE html><html><head><title>Mine</title></head>"
+                     @"<body># not a heading<script>go()</script></body></html>";
+    [renderer parseMarkdown:page];
+    [renderer render];
+
+    XCTAssertEqualObjects(delegate.capturedHTML, page,
+                          @"the preview must be the page as written: no "
+                          @"template, styles, Markdown or MacDown scripts");
+    XCTAssertEqualObjects([renderer HTMLForExportWithStyles:YES
+                                               highlighting:YES], page);
+}
+
+- (void)testPreferenceChangesDoNotReloadAPage
+{
+    MPTestRendererDataSource *dataSource =
+        [[MPTestRendererDataSource alloc] init];
+    MPTestRendererDelegate *delegate = [[MPTestRendererDelegate alloc] init];
+    MPRenderer *renderer = [self rendererForKind:
+        [[MPDocumentKindRegistry defaultRegistry]
+            kindForTypeIdentifier:@"public.html"]
+                                      dataSource:dataSource delegate:delegate];
+    [renderer parseMarkdown:@"<p>x</p>"];
+    [renderer render];
+    NSUInteger produced = delegate.produceCount;
+
+    // Each of these re-renders a Markdown preview; reloading a page would
+    // restart its scripts for a preference that does not reach it.
+    delegate.styleName = @"Clearness";
+    delegate.hasSyntaxHighlighting = NO;
+    delegate.highlightingThemeName = @"prism-okaidia";
+    [renderer renderIfPreferencesChanged];
+    XCTAssertEqual(delegate.produceCount, produced);
+}
+
 #pragma mark - Document
 
 - (void)testReadingJSONMakesAJSONDocument
@@ -261,6 +328,21 @@
     XCTAssertTrue([document readFromData:data ofType:@"public.yaml"
                                    error:NULL]);
     XCTAssertEqualObjects(document.kind.typeIdentifier, @"public.yaml");
+}
+
+- (void)testReadingHTMLMakesAnHTMLDocument
+{
+    MPDocument *document = [[MPDocument alloc] init];
+    NSData *data = [@"<p>x</p>" dataUsingEncoding:NSUTF8StringEncoding];
+    XCTAssertTrue([document readFromData:data ofType:@"public.html"
+                                   error:NULL]);
+    XCTAssertNotNil(document.kind.previewPage);
+    XCTAssertEqualObjects(
+        [document writableTypesForSaveOperation:NSSaveOperation],
+        @[@"public.html"], @"an HTML file saves as HTML");
+    XCTAssertTrue([[MPDocument writableTypes] containsObject:@"public.html"]);
+    XCTAssertFalse([document isActionAvailable:@selector(toggleStrong:)],
+                   @"Markdown commands would corrupt HTML");
 }
 
 - (void)testMarkdownDocumentStillSavesAsMarkdown
@@ -329,7 +411,7 @@
 
 - (void)testAppEditsJSONAndYAMLWithoutClaimingThem
 {
-    for (NSString *type in @[@"public.json", @"public.yaml"])
+    for (NSString *type in @[@"public.json", @"public.yaml", @"public.html"])
     {
         NSDictionary *entry = [self editorEntryForType:type];
         XCTAssertEqualObjects(entry[@"CFBundleTypeRole"], @"Editor", @"%@",

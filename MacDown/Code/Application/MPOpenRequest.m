@@ -42,6 +42,7 @@ static NSString *MPCanonicalPath(NSString *path)
 @interface MPOpenRequest ()
 @property (nonatomic, copy) NSArray<UTType *> *editableTypes;
 @property (nonatomic, copy) NSSet<NSString *> *editableExtensions;
+@property (nonatomic, copy) NSArray<UTType *> *refusedTypes;
 @end
 
 
@@ -55,9 +56,24 @@ static NSString *MPCanonicalPath(NSString *path)
 
 - (instancetype)initWithInfoDictionary:(NSDictionary *)info
 {
+    return [self initWithInfoDictionary:info refusedTypeIdentifiers:@[]];
+}
+
+- (instancetype)initWithInfoDictionary:(NSDictionary *)info
+                refusedTypeIdentifiers:(NSArray<NSString *> *)refused
+{
     self = [super init];
     if (!self)
         return nil;
+
+    NSMutableArray<UTType *> *refusedTypes = [NSMutableArray array];
+    for (NSString *identifier in refused)
+    {
+        UTType *type = [UTType typeWithIdentifier:identifier];
+        if (type)
+            [refusedTypes addObject:type];
+    }
+    self.refusedTypes = refusedTypes;
 
     NSMutableArray<UTType *> *types = [NSMutableArray array];
     NSMutableSet<NSString *> *extensions = [NSMutableSet set];
@@ -201,6 +217,17 @@ static NSURL *MPFail(NSError **error, NSError *reason)
     }
 
     NSURL *url = [NSURL fileURLWithPath:path];
+    if ([self isRefusedFileAtURL:url])
+    {
+        NSString *suggestion = NSLocalizedString(
+            @"Links don't open web pages, because a page runs its own "
+            @"scripts when MacDown shows it. To view this page, choose "
+            @"File > Open in MacDown.",
+            @"Open request refused: a web page, whose scripts would run");
+        return MPFail(error, [self
+            errorWithCode:MPOpenRequestErrorUnsupportedType
+                   target:path suggestion:suggestion]);
+    }
     if (![self isEditableFileAtURL:url])
     {
         NSString *suggestion = NSLocalizedString(
@@ -212,6 +239,23 @@ static NSURL *MPFail(NSError **error, NSError *reason)
                    target:path suggestion:suggestion]);
     }
     return url;
+}
+
+// Checked on both the file's content type and its extension's, so neither
+// a misleading extension nor a misleading type lets a refused file through.
+- (BOOL)isRefusedFileAtURL:(NSURL *)url
+{
+    UTType *contentType = nil;
+    [url getResourceValue:&contentType forKey:NSURLContentTypeKey error:NULL];
+    UTType *extensionType = url.pathExtension.length ?
+        [UTType typeWithFilenameExtension:url.pathExtension] : nil;
+    for (UTType *refused in self.refusedTypes)
+    {
+        if ([contentType conformsToType:refused]
+                || [extensionType conformsToType:refused])
+            return YES;
+    }
+    return NO;
 }
 
 - (BOOL)isEditableFileAtURL:(NSURL *)url

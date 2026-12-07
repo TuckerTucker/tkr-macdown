@@ -12,6 +12,8 @@
 		CB2DD709DFD3B17BFFCB57D3 /* MPYAMLDataReader.m in Sources */ = {isa = PBXBuildFile; fileRef = C87908D89E1623E9ECFD85CD /* MPYAMLDataReader.m */; };
 		C5C3E5CB5256AEE9EE7A8710 /* MPDataTreeHTML.m in Sources */ = {isa = PBXBuildFile; fileRef = 416C411F7EEC7D2904347051 /* MPDataTreeHTML.m */; };
 		967BBE222EA8E1809528BE14 /* MPDocumentKind.m in Sources */ = {isa = PBXBuildFile; fileRef = 6143D7E52C040DB2C0C50B15 /* MPDocumentKind.m */; };
+		7A924C1C5401E09BDBADBCEF /* MPPageScriptPermissions.m in Sources */ = {isa = PBXBuildFile; fileRef = 39B1B8B04DA9F926A2D6B0C3 /* MPPageScriptPermissions.m */; };
+		D073C86082806311FABF670C /* MPPageScriptPermissionsTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 56B9B856EAD2366FF3553646 /* MPPageScriptPermissionsTests.m */; };
 		559AC271EE12DAF86EBF9AEF /* MPJSONDataReaderTests.m in Sources */ = {isa = PBXBuildFile; fileRef = A2436E297E91E6A03BB248F1 /* MPJSONDataReaderTests.m */; };
 		C974B594737FD9620DEBC1D3 /* MPYAMLDataReaderTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 79F603A7037DD7E3AE026C48 /* MPYAMLDataReaderTests.m */; };
 		00B5D28CC66AE1B8BAE2ACE5 /* MPDataTreeHTMLTests.m in Sources */ = {isa = PBXBuildFile; fileRef = F22AB440225566BA6669851A /* MPDataTreeHTMLTests.m */; };
@@ -190,6 +192,9 @@
 		416C411F7EEC7D2904347051 /* MPDataTreeHTML.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPDataTreeHTML.m; sourceTree = "<group>"; };
 		5C18C679EAFAAD040C13103E /* MPDocumentKind.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MPDocumentKind.h; sourceTree = "<group>"; };
 		6143D7E52C040DB2C0C50B15 /* MPDocumentKind.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPDocumentKind.m; sourceTree = "<group>"; };
+		58A866379C8FAC3584422719 /* MPPageScriptPermissions.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = MPPageScriptPermissions.h; sourceTree = "<group>"; };
+		39B1B8B04DA9F926A2D6B0C3 /* MPPageScriptPermissions.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPPageScriptPermissions.m; sourceTree = "<group>"; };
+		56B9B856EAD2366FF3553646 /* MPPageScriptPermissionsTests.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPPageScriptPermissionsTests.m; sourceTree = "<group>"; };
 		A2436E297E91E6A03BB248F1 /* MPJSONDataReaderTests.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPJSONDataReaderTests.m; sourceTree = "<group>"; };
 		79F603A7037DD7E3AE026C48 /* MPYAMLDataReaderTests.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPYAMLDataReaderTests.m; sourceTree = "<group>"; };
 		F22AB440225566BA6669851A /* MPDataTreeHTMLTests.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = MPDataTreeHTMLTests.m; sourceTree = "<group>"; };
@@ -746,6 +751,8 @@
 				416C411F7EEC7D2904347051 /* MPDataTreeHTML.m */,
 				5C18C679EAFAAD040C13103E /* MPDocumentKind.h */,
 				6143D7E52C040DB2C0C50B15 /* MPDocumentKind.m */,
+				58A866379C8FAC3584422719 /* MPPageScriptPermissions.h */,
+				39B1B8B04DA9F926A2D6B0C3 /* MPPageScriptPermissions.m */,
 			);
 			name = Document;
 			path = Code/Document;
@@ -971,6 +978,7 @@
 				79F603A7037DD7E3AE026C48 /* MPYAMLDataReaderTests.m */,
 				F22AB440225566BA6669851A /* MPDataTreeHTMLTests.m */,
 				863E3C42E85CCA2737294ABB /* MPDocumentKindTests.m */,
+				56B9B856EAD2366FF3553646 /* MPPageScriptPermissionsTests.m */,
 			);
 			path = MacDownTests;
 			sourceTree = "<group>";
@@ -1374,6 +1382,7 @@
 				CB2DD709DFD3B17BFFCB57D3 /* MPYAMLDataReader.m in Sources */,
 				C5C3E5CB5256AEE9EE7A8710 /* MPDataTreeHTML.m in Sources */,
 				967BBE222EA8E1809528BE14 /* MPDocumentKind.m in Sources */,
+				7A924C1C5401E09BDBADBCEF /* MPPageScriptPermissions.m in Sources */,
 				C28DD92446E20092423286A2 /* MPOpenRequest.m in Sources */,
 				F92B584A2E7EFFA7FBF58912 /* MPErrorPresenting.m in Sources */,
 			);
@@ -1406,6 +1415,7 @@
 				C974B594737FD9620DEBC1D3 /* MPYAMLDataReaderTests.m in Sources */,
 				00B5D28CC66AE1B8BAE2ACE5 /* MPDataTreeHTMLTests.m in Sources */,
 				61C7AECC0EEACD5B68B60EB6 /* MPDocumentKindTests.m in Sources */,
+				D073C86082806311FABF670C /* MPPageScriptPermissionsTests.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

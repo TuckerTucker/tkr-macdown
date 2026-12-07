@@ -67,6 +67,9 @@
 @property (strong) NSMutableArray<NSNumber *> *scrollValues;
 @property (strong) NSMutableArray<NSNumber *> *userScrollValues;
 @property (strong) NSMutableArray<NSURL *> *requestedURLs;
+// Link activations as they reach native code, in arrival order: "report
+// <url>" from the bridge, "navigate <url>" from WebKit's policy request.
+@property (strong) NSMutableArray<NSString *> *linkTimeline;
 @end
 
 
@@ -131,6 +134,7 @@
     self.scrollValues = [NSMutableArray array];
     self.userScrollValues = [NSMutableArray array];
     self.requestedURLs = [NSMutableArray array];
+    self.linkTimeline = [NSMutableArray array];
 }
 
 - (void)tearDown
@@ -175,6 +179,64 @@
     self.loaded = [self expectationWithDescription:@"page loaded"];
     [self.webView loadRequest:[NSURLRequest requestWithURL:self.pageURL]];
     [self waitForExpectations:@[self.loaded] timeout:10.0];
+}
+
+// Loads a document that is itself a page and runs its own scripts, set up
+// the way MPDocument sets one up (ADR-005).
+- (void)loadScriptedPage:(NSString *)html
+{
+    [self.fileHandler setAllowedRoots:@[self.documentRoot]];
+    [self.fileHandler setPageHTML:html forURL:self.pageURL
+            contentSecurityPolicy:kMPPreviewScriptedPageContentSecurityPolicy];
+    self.bridge.providesRootFontSize = NO;
+    self.bridge.reportsLinkActivations = YES;
+    [self.bridge prepareForLoadRestoringScrollTop:0.0];
+    self.loaded = [self expectationWithDescription:@"scripted page loaded"];
+    [self.webView loadRequest:[NSURLRequest requestWithURL:self.pageURL]];
+    [self waitForExpectations:@[self.loaded] timeout:10.0];
+}
+
+// Clicks the centre of the element with `elementId` as the reader would:
+// mouse events delivered to the web view, which WebKit marks trusted.
+- (void)clickElement:(NSString *)elementId
+{
+    NSString *script = [NSString stringWithFormat:
+        @"(function () { var r = document.getElementById('%@')"
+        @".getBoundingClientRect();"
+        @" return [r.left + r.width / 2, r.top + r.height / 2]; })()",
+        elementId];
+    NSArray<NSNumber *> *centre = [self evaluateInPage:script];
+    CGFloat x = centre[0].doubleValue;
+    CGFloat y = centre[1].doubleValue;
+    if (!self.webView.isFlipped)
+        y = NSHeight(self.webView.bounds) - y;
+    NSPoint point = [self.webView convertPoint:NSMakePoint(x, y) toView:nil];
+    for (NSNumber *type in @[@(NSEventTypeLeftMouseDown),
+                             @(NSEventTypeLeftMouseUp)])
+    {
+        NSEvent *event = [NSEvent
+            mouseEventWithType:(NSEventType)type.unsignedIntegerValue
+                      location:point modifierFlags:0
+                     timestamp:[NSProcessInfo processInfo].systemUptime
+                  windowNumber:self.window.windowNumber context:nil
+                   eventNumber:0 clickCount:1 pressure:1.0];
+        if (event.type == NSEventTypeLeftMouseDown)
+            [self.webView mouseDown:event];
+        else
+            [self.webView mouseUp:event];
+    }
+}
+
+- (void)waitForLinkTimelineCount:(NSUInteger)count
+{
+    NSPredicate *arrived = [NSPredicate predicateWithBlock:
+        ^BOOL(MPPreviewHostTests *test, NSDictionary *bindings) {
+            return test.linkTimeline.count >= count;
+        }];
+    [self waitForExpectations:@[[self expectationForPredicate:arrived
+                                          evaluatedWithObject:self
+                                                      handler:nil]]
+                      timeout:10.0];
 }
 
 - (id)evaluate:(NSString *)script inWorld:(WKContentWorld *)world
@@ -239,6 +301,15 @@
         decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler
 {
     [self.requestedURLs addObject:action.request.URL];
+    // Link activations are recorded and kept from leaving the page, so a
+    // test can read both what was asked and the page that asked.
+    if (action.navigationType == WKNavigationTypeLinkActivated)
+    {
+        [self.linkTimeline addObject:[@"navigate " stringByAppendingString:
+                                      action.request.URL.absoluteString]];
+        decisionHandler(WKNavigationActionPolicyCancel);
+        return;
+    }
     decisionHandler(WKNavigationActionPolicyAllow);
 }
 
@@ -266,6 +337,12 @@
             [self.userScrollValues addObject:@(value)];
             break;
     }
+}
+
+- (void)previewBridgeDidReportUserActivationOfURL:(NSURL *)url
+{
+    [self.linkTimeline addObject:
+        [@"report " stringByAppendingString:url.absoluteString]];
 }
 
 
@@ -334,7 +411,223 @@
 }
 
 
+#pragma mark - Scripted page policy (ADR-005)
+
+- (void)testScriptedPageRunsItsOwnScriptsButNotMacDownAssets
+{
+    NSString *html = [NSString stringWithFormat:
+        @"<!DOCTYPE html><html><head>"
+        @"<script src=\"%@\"></script></head><body>"
+        @"<script>window.inlineScriptRan = true;"
+        @" window.evalRan = eval('1 + 1') === 2;</script>"
+        @"<script src=\"evil.js\"></script>"
+        @"<img src=\"missing.png\" onerror=\"window.handlerRan = true\">"
+        @"</body></html>",
+        [self assetURLStringForName:@"asset.js"]];
+    [self loadScriptedPage:html];
+    [self pollPage:@"!!window.handlerRan" timeout:5.0];
+
+    NSDictionary *ran = [self evaluateInPage:
+        @"({asset: !!window.assetScriptRan,"
+        @"  inline: !!window.inlineScriptRan,"
+        @"  eval: !!window.evalRan,"
+        @"  document: !!window.documentScriptRan,"
+        @"  handler: !!window.handlerRan})"];
+    XCTAssertEqualObjects(ran[@"inline"], @YES, @"inline <script> did not run");
+    XCTAssertEqualObjects(ran[@"eval"], @YES, @"eval() was refused");
+    XCTAssertEqualObjects(ran[@"document"], @YES,
+                          @"a script beside the page did not run");
+    XCTAssertEqualObjects(ran[@"handler"], @YES,
+                          @"an event-handler attribute did not run");
+    XCTAssertEqualObjects(ran[@"asset"], @NO,
+                          @"a page reached MacDown's own assets");
+}
+
+- (void)testPageWithScriptsOffKeepsEverythingButScripts
+{
+    // As MPDocument serves a page whose scripts the reader turned off
+    // (ADR-006): the static policy, and files served as for Markdown.
+    [self.fileHandler setAllowedRoots:nil];
+    NSString *html = [NSString stringWithFormat:
+        @"<!DOCTYPE html><html><head>"
+        @"<link rel=\"stylesheet\" href=\"local.css\">"
+        @"<script src=\"%@\"></script></head><body><p id=\"p\">x</p>"
+        @"<script>window.inlineScriptRan = true;</script>"
+        @"<script src=\"evil.js\"></script>"
+        @"<img src=\"missing.png\" onerror=\"window.handlerRan = true\">"
+        @"</body></html>", [self assetURLStringForName:@"asset.js"]];
+    [self.fileHandler setPageHTML:html forURL:self.pageURL
+            contentSecurityPolicy:kMPPreviewStaticPageContentSecurityPolicy];
+    self.loaded = [self expectationWithDescription:@"static page loaded"];
+    [self.webView loadRequest:[NSURLRequest requestWithURL:self.pageURL]];
+    [self waitForExpectations:@[self.loaded] timeout:10.0];
+
+    NSDictionary *state = [self evaluateInPage:
+        @"({inline: !!window.inlineScriptRan,"
+        @"  document: !!window.documentScriptRan,"
+        @"  handler: !!window.handlerRan,"
+        @"  asset: !!window.assetScriptRan,"
+        @"  color: getComputedStyle(document.getElementById('p')).color})"];
+    XCTAssertEqualObjects(state[@"inline"], @NO, @"inline <script> ran");
+    XCTAssertEqualObjects(state[@"document"], @NO,
+                          @"a script beside the page ran");
+    XCTAssertEqualObjects(state[@"handler"], @NO,
+                          @"an event-handler attribute ran");
+    XCTAssertEqualObjects(state[@"asset"], @NO,
+                          @"MacDown's assets reached the page");
+    XCTAssertEqualObjects(state[@"color"], @"rgb(1, 2, 3)",
+                          @"turning scripts off must keep the page's styles");
+}
+
+- (void)testScriptedPageCannotReadLocalFilesAsText
+{
+    // connect-src admits only the network: the page's own folder cannot be
+    // read with fetch, and other folders are outside the handler's roots.
+    [self loadScriptedPage:
+        @"<!DOCTYPE html><html><body><script>"
+        @"window.results = {};"
+        @"['local.css', '../secret.txt'].forEach(function (path) {"
+        @"  fetch(path).then(function (r) { return r.text(); })"
+        @"    .then(function (t) { window.results[path] = 'read:' + t; },"
+        @"          function () { window.results[path] = 'refused'; });"
+        @"});"
+        @"</script></body></html>"];
+    [self pollPage:@"Object.keys(window.results).length === 2" timeout:5.0];
+
+    NSDictionary *results = [self evaluateInPage:@"window.results"];
+    XCTAssertEqualObjects(results[@"local.css"], @"refused");
+    XCTAssertEqualObjects(results[@"../secret.txt"], @"refused");
+}
+
+- (void)testScriptedPageLoadsOnlyFromItsOwnFolder
+{
+    [self write:@"window.outsideScriptRan = true;" to:self.root
+           name:@"outside.js"];
+    [self loadScriptedPage:
+        @"<!DOCTYPE html><html><head>"
+        @"<link rel=\"stylesheet\" href=\"local.css\"></head><body>"
+        @"<p id=\"p\">styled</p>"
+        @"<script src=\"../outside.js\"></script>"
+        @"</body></html>"];
+
+    XCTAssertEqualObjects([self evaluateInPage:
+        @"getComputedStyle(document.getElementById('p')).color"],
+        @"rgb(1, 2, 3)", @"a stylesheet beside the page must load");
+    XCTAssertEqualObjects([self evaluateInPage:@"!!window.outsideScriptRan"],
+                          @NO, @"a page loaded a file outside its folder");
+}
+
+- (void)testScriptedPageKeepsTheBrowserRootFontSize
+{
+    [self loadScriptedPage:
+        @"<!DOCTYPE html><html><body><p id=\"p\">x</p></body></html>"];
+    XCTAssertEqualObjects([self evaluateInPage:
+        @"getComputedStyle(document.getElementById('p')).fontSize"], @"16px",
+        @"MacDown's 12px default reached a page drawn as written");
+}
+
+- (void)testScriptedClickIsNotReportedAsTheReaders
+{
+    [self loadScriptedPage:
+        @"<!DOCTYPE html><html><body>"
+        @"<a id=\"l\" href=\"other.html\">other</a>"
+        @"<script>document.getElementById('l').click();</script>"
+        @"</body></html>"];
+    [self waitForLinkTimelineCount:1];
+    // Give a report that was going to come a chance to arrive.
+    [[NSRunLoop currentRunLoop] runUntilDate:
+        [NSDate dateWithTimeIntervalSinceNow:0.5]];
+
+    NSString *other = MPPreviewURLForPath(kMPPreviewFileScheme,
+        [self.documentRoot URLByAppendingPathComponent:@"other.html"].path)
+        .absoluteString;
+    XCTAssertEqualObjects(self.linkTimeline,
+                          @[[@"navigate " stringByAppendingString:other]],
+                          @"WebKit reports a scripted click as a link "
+                          @"activation; the bridge must not vouch for it");
+}
+
+- (void)testReadersClickIsReportedBeforeItsNavigation
+{
+    [self.window orderFront:nil];
+    [self loadScriptedPage:
+        @"<!DOCTYPE html><html><body style=\"margin: 0\">"
+        @"<a id=\"l\" href=\"other.html#x\" style=\"display: block;"
+        @" height: 200px\">other</a></body></html>"];
+    [self clickElement:@"l"];
+    [self waitForLinkTimelineCount:2];
+
+    NSString *other = [MPPreviewURLForPath(kMPPreviewFileScheme,
+        [self.documentRoot URLByAppendingPathComponent:@"other.html"].path)
+        .absoluteString stringByAppendingString:@"#x"];
+    NSArray *expected = @[[@"report " stringByAppendingString:other],
+                          [@"navigate " stringByAppendingString:other]];
+    XCTAssertEqualObjects(self.linkTimeline, expected,
+                          @"the reader's click must reach native code, with "
+                          @"the navigation's exact URL, before WebKit asks "
+                          @"whether to follow it");
+}
+
+- (void)testLinkActivationsAreNotReportedUnlessAsked
+{
+    [self.window orderFront:nil];
+    [self loadPageWithBody:
+        @"<a id=\"l\" href=\"other.md\" style=\"display: block;"
+        @" height: 200px\">other</a>" head:nil];
+    [self clickElement:@"l"];
+    [self waitForLinkTimelineCount:1];
+    [[NSRunLoop currentRunLoop] runUntilDate:
+        [NSDate dateWithTimeIntervalSinceNow:0.3]];
+    XCTAssertEqual(self.linkTimeline.count, 1u, @"%@", self.linkTimeline);
+    XCTAssertTrue([self.linkTimeline.firstObject hasPrefix:@"navigate "]);
+}
+
+
 #pragma mark - Scheme handler
+
+- (void)testRootsCanBeReplacedAfterInitialisation
+{
+    NSURL *outside = MPPreviewURLForPath(kMPPreviewFileScheme,
+        [self.root URLByAppendingPathComponent:@"secret.txt"].path);
+    NSURL *inside = MPPreviewURLForPath(kMPPreviewFileScheme,
+        [self.documentRoot URLByAppendingPathComponent:@"local.css"].path);
+
+    XCTAssertEqual([self fetch:outside handler:self.fileHandler
+                          data:NULL].statusCode, 200);
+
+    [self.fileHandler setAllowedRoots:@[self.documentRoot]];
+    XCTAssertEqual([self fetch:outside handler:self.fileHandler
+                          data:NULL].statusCode, 404);
+    XCTAssertEqual([self fetch:inside handler:self.fileHandler
+                          data:NULL].statusCode, 200);
+
+    [self.fileHandler setAllowedRoots:@[]];
+    XCTAssertEqual([self fetch:inside handler:self.fileHandler
+                          data:NULL].statusCode, 404,
+                   @"empty roots must serve nothing");
+
+    [self.fileHandler setAllowedRoots:nil];
+    XCTAssertEqual([self fetch:outside handler:self.fileHandler
+                          data:NULL].statusCode, 200,
+                   @"nil roots must serve any readable file again");
+}
+
+- (void)testVirtualPageCarriesTheGivenPolicy
+{
+    NSURL *page = MPPreviewURLForPath(kMPPreviewFileScheme,
+        [self.documentRoot URLByAppendingPathComponent:@"page.html"].path);
+    [self.fileHandler setPageHTML:@"<p>page</p>" forURL:page
+            contentSecurityPolicy:kMPPreviewScriptedPageContentSecurityPolicy];
+    XCTAssertEqualObjects([self fetch:page handler:self.fileHandler data:NULL]
+                              .allHeaderFields[@"Content-Security-Policy"],
+                          kMPPreviewScriptedPageContentSecurityPolicy);
+
+    // Replacing the page with the default form restores the strict policy.
+    [self.fileHandler setPageHTML:@"<p>page</p>" forURL:page];
+    XCTAssertEqualObjects([self fetch:page handler:self.fileHandler data:NULL]
+                              .allHeaderFields[@"Content-Security-Policy"],
+                          kMPPreviewContentSecurityPolicy);
+}
 
 - (void)testAssetHandlerRefusesFilesOutsideItsRoots
 {
@@ -709,6 +1002,31 @@
                                               event:&event value:&value]);
     XCTAssertEqual(event, MPPreviewBridgeEventUserScroll);
     XCTAssertEqual(value, 7.0);
+}
+
+- (void)testLinkActivationMessagesAreParsedStrictly
+{
+    NSDictionary *otherEvent = @{@"event": @"scroll",
+                                 @"url": @"https://a.example/"};
+    NSDictionary *mistyped = @{@"event": @"link", @"url": @42};
+    NSDictionary *relative = @{@"event": @"link", @"url": @"relative/path"};
+    NSDictionary *valid = @{@"event": @"link",
+                            @"url": @"https://a.example/x?y#z"};
+
+    XCTAssertNil([MPPreviewBridge linkActivationURLFromMessageBody:@"link"]);
+    XCTAssertNil([MPPreviewBridge linkActivationURLFromMessageBody:otherEvent]);
+    XCTAssertNil([MPPreviewBridge linkActivationURLFromMessageBody:mistyped]);
+    XCTAssertNil([MPPreviewBridge linkActivationURLFromMessageBody:relative],
+                 @"the bridge resolves URLs; a relative one is not its");
+    XCTAssertEqualObjects(
+        [MPPreviewBridge linkActivationURLFromMessageBody:valid],
+        [NSURL URLWithString:@"https://a.example/x?y#z"]);
+
+    // A link message is not one of the scroll/MathJax events.
+    MPPreviewBridgeEvent event;
+    CGFloat value = 0.0;
+    XCTAssertFalse([MPPreviewBridge parseMessageBody:valid
+                                               event:&event value:&value]);
 }
 
 @end

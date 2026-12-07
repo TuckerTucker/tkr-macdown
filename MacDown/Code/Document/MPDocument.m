@@ -15,6 +15,7 @@
 #import "MPUtilities.h"
 #import "MPAutosaving.h"
 #import "MPDocumentKind.h"
+#import "MPPageScriptPermissions.h"
 #import "NSColor+HTML.h"
 #import "NSDocumentController+Document.h"
 #import "NSPasteboard+Types.h"
@@ -196,7 +197,7 @@ static NSString * const kMPPreviewMetricsScript =
 
 @interface MPDocument ()
     <NSSplitViewDelegate, NSTextViewDelegate, WKNavigationDelegate,
-     MPAutosaving, MPPreviewBridgeDelegate, MPRendererDataSource,
+     WKUIDelegate, MPAutosaving, MPPreviewBridgeDelegate, MPRendererDataSource,
      MPRendererDelegate>
 
 typedef NS_ENUM(NSUInteger, MPWordCountType) {
@@ -216,6 +217,17 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 @property (strong) MPPreviewSchemeHandler *previewFileHandler;
 @property (strong) MPPreviewBridge *previewBridge;
 @property (strong) MPPreviewNavigationPolicy *navigationPolicy;
+// The reader's link activations on a page whose own scripts run; consulted
+// only while previewRunsScripts.
+@property (strong) MPPreviewLinkActivations *linkActivations;
+// Whether the page in the preview runs its own scripts (ADR-005). Set when a
+// page is handed to the preview, from the document's kind.
+@property BOOL previewRunsScripts;
+@property (readwrite) BOOL pageScriptsAllowed;
+// The reader's choice for this page, once made or read from the file; nil
+// while the default (from the file's quarantine) applies. Written to the
+// file after each save, so Save As takes it to the new file.
+@property (strong) NSNumber *recordedScriptChoice;
 @property (strong) NSURL *currentPreviewUrl;
 @property (copy, nonatomic) NSString *untitledPreviewName;
 @property (strong) NSColor *previewBackgroundColor;
@@ -386,6 +398,8 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
     self.previousSplitRatio = -1.0;
     self.kindRegistry = [MPDocumentKindRegistry defaultRegistry];
     self.kind = [[MPMarkdownDocumentKind alloc] init];
+    self.scriptPermissions = [[MPPageScriptPermissions alloc] init];
+    self.pageScriptsAllowed = YES;
 
     return self;
 }
@@ -560,7 +574,7 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 + (NSArray *)writableTypes
 {
     return @[@"net.daringfireball.markdown", UTTypeJSON.identifier,
-             UTTypeYAML.identifier];
+             UTTypeYAML.identifier, UTTypeHTML.identifier];
 }
 
 // A document saves as its own kind: a JSON file is never offered as Markdown,
@@ -601,6 +615,37 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 - (NSData *)dataOfType:(NSString *)typeName error:(NSError **)outError
 {
     return [self.editor.string dataUsingEncoding:NSUTF8StringEncoding];
+}
+
+- (BOOL)readFromURL:(NSURL *)url ofType:(NSString *)typeName
+              error:(NSError **)outError
+{
+    // Decided before the text is read, so the first render already obeys it.
+    // A revert reads the file's choice again.
+    self.recordedScriptChoice =
+        [self.scriptPermissions recordedChoiceForFileAtURL:url];
+    self.pageScriptsAllowed =
+        [self.scriptPermissions scriptsAllowedForFileAtURL:url];
+    return [super readFromURL:url ofType:typeName error:outError];
+}
+
+- (BOOL)writeSafelyToURL:(NSURL *)url ofType:(NSString *)typeName
+        forSaveOperation:(NSSaveOperationType)saveOperation
+                   error:(NSError **)outError
+{
+    if (![super writeSafelyToURL:url ofType:typeName
+                forSaveOperation:saveOperation error:outError])
+        return NO;
+    // Save As and Save To write a new file, which has none of the original's
+    // attributes; the reader's choice goes with it. (An in-place save keeps
+    // the file's attributes already; writing the same value is harmless.)
+    // Failing to keep it does not fail the save: the text is written, and
+    // the choice still applies until the document closes.
+    NSNumber *choice = self.recordedScriptChoice;
+    if (choice && self.kind.previewPage.runsScripts)
+        [self.scriptPermissions recordScriptsAllowed:choice.boolValue
+                                        forFileAtURL:url error:NULL];
+    return YES;
 }
 
 - (BOOL)readFromData:(NSData *)data ofType:(NSString *)typeName
@@ -725,6 +770,23 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
     SEL action = item.action;
     if (![self isActionAvailable:action])
         return NO;
+    if (action == @selector(toggleAllowJavaScript:))
+    {
+        // Shown for every document, so it is findable; usable only for a
+        // page, whose scripts are the only ones it governs.
+        BOOL applies = self.kind.previewPage.runsScripts;
+        if ([(id)item isKindOfClass:[NSMenuItem class]])
+        {
+            NSMenuItem *it = (NSMenuItem *)item;
+            it.state = applies && self.pageScriptsAllowed ?
+                NSControlStateValueOn : NSControlStateValueOff;
+            it.toolTip = applies ? nil : NSLocalizedString(
+                @"Applies to HTML documents, whose pages can run their own "
+                @"scripts.",
+                @"Allow JavaScript menu item: why it is unavailable");
+        }
+        return applies;
+    }
     if (action == @selector(toggleToolbar:))
     {
         NSMenuItem *it = ((NSMenuItem *)item);
@@ -901,7 +963,28 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 }
 
 
+#pragma mark - WKUIDelegate
+
+// A page whose own scripts run may ask for the camera or microphone; the
+// preview never grants either. Other UI requests (window.open, alert, file
+// pickers) go unanswered because this delegate does not implement them.
+- (void)webView:(WKWebView *)webView
+        requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
+        initiatedByFrame:(WKFrameInfo *)frame type:(WKMediaCaptureType)type
+        decisionHandler:(void (^)(WKPermissionDecision))decisionHandler
+{
+    decisionHandler(WKPermissionDecisionDeny);
+}
+
+
 #pragma mark - WKNavigationDelegate
+
+// MathJax is in the page only for Markdown with the preference on; only
+// then does rendering wait for the bridge to report it finished.
+- (BOOL)previewWaitsForMathJax
+{
+    return self.kind.isMarkdown && self.preferences.htmlMathJax;
+}
 
 - (void)webView:(WKWebView *)webView
         decidePolicyForNavigationAction:(WKNavigationAction *)action
@@ -911,11 +994,19 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
     // navigation of the page itself.
     WKFrameInfo *frame = action.targetFrame;
     BOOL isMainFrame = !frame || frame.isMainFrame;
+    // Where the page's own scripts run, a link activation may be a scripted
+    // .click(); it is the reader's only if the bridge saw the reader make it.
+    BOOL byUser = YES;
+    if (self.previewRunsScripts && isMainFrame
+            && action.navigationType == WKNavigationTypeLinkActivated)
+        byUser = [self.linkActivations
+                  consumeActivationOfURL:action.request.URL];
     MPPreviewNavigationDecision *decision =
         [self.navigationPolicy decisionForURL:action.request.URL
                                navigationType:action.navigationType
                                   isMainFrame:isMainFrame
                             sourceIsMainFrame:action.sourceFrame.isMainFrame
+                              activatedByUser:byUser
                                    currentURL:self.currentPreviewUrl];
     switch (decision.action)
     {
@@ -947,9 +1038,9 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 - (void)webView:(WKWebView *)webView
         didFinishNavigation:(WKNavigation *)navigation
 {
-    // If MathJax is on, rendering completes when the bridge reports MathJax
-    // has finished typesetting.
-    if (!self.preferences.htmlMathJax)
+    // If the page carries MathJax, rendering completes when the bridge
+    // reports MathJax has finished typesetting.
+    if (!self.previewWaitsForMathJax)
         [self previewDidFinishRendering];
     [self previewDidFinishLoading];
 }
@@ -1002,6 +1093,9 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
         @"</body></html>", title, detail];
     NSURL *url = self.currentPreviewUrl
         ?: [self previewUrlForBaseUrl:self.preferences.htmlDefaultDirectoryUrl];
+    // The failure page is MacDown's own, under the strict policy.
+    self.previewRunsScripts = NO;
+    [self.linkActivations reset];
     [self.previewFileHandler setPageHTML:html forURL:url];
     self.currentPreviewUrl = url;
     [self.preview loadRequest:[NSURLRequest requestWithURL:url]];
@@ -1010,13 +1104,22 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
 
 #pragma mark - MPPreviewBridgeDelegate
 
+- (void)previewBridgeDidReportUserActivationOfURL:(NSURL *)url
+{
+    if (self.previewRunsScripts)
+        [self.linkActivations recordActivationOfURL:url];
+}
+
 - (void)previewBridgeDidReceiveEvent:(MPPreviewBridgeEvent)event
                                value:(CGFloat)value
 {
     switch (event)
     {
         case MPPreviewBridgeEventMathJaxEnd:
-            [self previewDidFinishRendering];
+            // Without MathJax in the page, rendering finished with the load;
+            // the event can only come from the page's own script.
+            if (self.previewWaitsForMathJax)
+                [self previewDidFinishRendering];
             break;
         case MPPreviewBridgeEventScroll:
             // A native scroll is where the app put the page, not where the
@@ -1160,7 +1263,35 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
     NSURL *previewUrl = [self previewUrlForBaseUrl:baseUrl];
     if (self.currentPreviewUrl && ![self.currentPreviewUrl isEqual:previewUrl])
         [self.previewFileHandler setPageHTML:nil forURL:self.currentPreviewUrl];
-    [self.previewFileHandler setPageHTML:html forURL:previewUrl];
+
+    // A document that is itself a page is shown as written. One whose
+    // scripts run gets the scripted-page policy and may load local files
+    // only from its own folder (ADR-005). One whose scripts the reader has
+    // turned off gets the same page policy without scripts (ADR-006);
+    // everything else keeps the strict policy. Where no script runs, the
+    // page reads any file it references, as Markdown does.
+    id<MPPreviewPage> page = self.kind.previewPage;
+    BOOL runsScripts = page.runsScripts && self.pageScriptsAllowed;
+    self.previewRunsScripts = runsScripts;
+    [self.linkActivations reset];
+    if (runsScripts)
+    {
+        NSURL *folder = self.fileURL.URLByDeletingLastPathComponent;
+        [self.previewFileHandler setAllowedRoots:folder ? @[folder] : @[]];
+    }
+    else
+    {
+        [self.previewFileHandler setAllowedRoots:nil];
+    }
+    NSString *policy = kMPPreviewContentSecurityPolicy;
+    if (runsScripts)
+        policy = kMPPreviewScriptedPageContentSecurityPolicy;
+    else if (page)
+        policy = kMPPreviewStaticPageContentSecurityPolicy;
+    [self.previewFileHandler setPageHTML:html forURL:previewUrl
+                   contentSecurityPolicy:policy];
+    self.previewBridge.providesRootFontSize = !page;
+    self.previewBridge.reportsLinkActivations = runsScripts;
     self.restoreScrollTop = self.lastPreviewScrollTop;
     self.previewCommitted = NO;
     [self.previewBridge prepareForLoadRestoringScrollTop:
@@ -1548,6 +1679,45 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
     [self toggleSplitterCollapsingEditorPane:YES];
 }
 
+- (IBAction)toggleAllowJavaScript:(id)sender
+{
+    if (!self.kind.previewPage.runsScripts)
+        return;
+    BOOL allowed = !self.pageScriptsAllowed;
+    self.pageScriptsAllowed = allowed;
+    self.recordedScriptChoice = @(allowed);
+    // Preference re-renders skip pages (their scripts would restart for
+    // nothing); this changes the page itself, so render it now.
+    self.previewCrashCount = 0;
+    [self.renderer parseAndRenderNow];
+
+    NSURL *url = self.fileURL;
+    if (!url)
+        return;
+    NSError *error = nil;
+    if ([self.scriptPermissions recordScriptsAllowed:allowed
+                                        forFileAtURL:url error:&error])
+        return;
+    // The choice holds for this window either way; say why it will not
+    // be there next time, and what to do about it.
+    NSString *description = NSLocalizedString(
+        @"MacDown couldn't remember this setting for the file.",
+        @"Allow JavaScript: the choice could not be saved on the file");
+    NSString *suggestion = NSLocalizedString(
+        @"JavaScript stays as you set it until you close this document. To "
+        @"keep the setting, move the file to a folder you can write to.",
+        @"Allow JavaScript: what the reader can do instead");
+    NSError *shown = [NSError errorWithDomain:error.domain code:error.code
+        userInfo:@{NSLocalizedDescriptionKey: description,
+                   NSLocalizedRecoverySuggestionErrorKey: suggestion,
+                   NSUnderlyingErrorKey: error}];
+    if (self.windowForSheet)
+        [self presentError:shown modalForWindow:self.windowForSheet
+                  delegate:nil didPresentSelector:NULL contextInfo:NULL];
+    else
+        [self presentError:shown];
+}
+
 - (IBAction)render:(id)sender
 {
     self.previewCrashCount = 0;
@@ -1586,12 +1756,14 @@ typedef NS_ENUM(NSUInteger, MPWordCountType) {
         initWithUserContentController:configuration.userContentController];
     self.previewBridge.delegate = self;
     self.navigationPolicy = [[MPPreviewNavigationPolicy alloc] init];
+    self.linkActivations = [[MPPreviewLinkActivations alloc] init];
 
     NSView *placeholder = self.previewPlaceholder;
     WKWebView *preview = [[WKWebView alloc] initWithFrame:placeholder.frame
                                             configuration:configuration];
     preview.autoresizingMask = placeholder.autoresizingMask;
     preview.navigationDelegate = self;
+    preview.UIDelegate = self;
 
     // Dropping a file on the preview must not navigate it away.
     [preview unregisterDraggedTypes];

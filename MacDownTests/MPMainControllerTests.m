@@ -224,9 +224,37 @@
 
 - (void)testFileMacDownDoesNotEditIsRefused
 {
-    NSString *path = [self fileNamed:@"page.html"];
+    NSString *path = [self fileNamed:@"picture.png"];
     NSError *error = [self refusalForTarget:[self fileURLStringForPath:path]];
     XCTAssertEqual(error.code, MPOpenRequestErrorUnsupportedType);
+}
+
+// MacDown edits HTML, but showing a page runs its scripts; a link from
+// another app or a website must not be able to do that (ADR-005).
+- (void)testWebPageIsRefusedThoughMacDownEditsIt
+{
+    MPOpenRequest *request = [[MPOpenRequest alloc]
+        initWithInfoDictionary:[NSBundle mainBundle].infoDictionary
+        refusedTypeIdentifiers:@[@"public.html"]];
+    for (NSString *name in @[@"page.html", @"page.htm", @"PAGE.HTML"])
+    {
+        NSString *path = [self fileNamed:name];
+        NSError *error = nil;
+        XCTAssertNil([request fileURLForTarget:[self fileURLStringForPath:path]
+                                         error:&error], @"%@", name);
+        XCTAssertEqual(error.code, MPOpenRequestErrorUnsupportedType);
+        XCTAssertTrue([error.localizedRecoverySuggestion
+                       containsString:@"scripts"], @"%@",
+                      error.localizedRecoverySuggestion);
+    }
+    NSString *note = [self fileNamed:@"note.md"];
+    XCTAssertNotNil([request fileURLForTarget:[self fileURLStringForPath:note]
+                                        error:NULL],
+                    @"refusing pages must not refuse Markdown");
+    XCTAssertNotNil([self.request
+        fileURLForTarget:[self fileURLStringForPath:[self fileNamed:@"p.html"]]
+                   error:NULL],
+        @"without a refusal, HTML is a type MacDown edits");
 }
 
 // MacDown can view any data (a Viewer-role public.data entry); that must not
@@ -281,6 +309,38 @@
                           MPOpenRequestErrorDomain);
     XCTAssertEqual(presenter.errors.firstObject.code,
                    MPOpenRequestErrorNotAFile);
+}
+
+
+- (void)testControllerRefusesWebPagesFromLinks
+{
+    MPMainController *controller = [[MPMainController alloc]
+        initWithInfoDictionary:[NSBundle mainBundle].infoDictionary];
+    MPRecordingErrorPresenter *presenter =
+        [[MPRecordingErrorPresenter alloc] init];
+    controller.errorPresenter = presenter;
+    NSString *path = [self fileNamed:@"page.html"];
+    // Encoded the way the existing link tests send it: the whole file URL
+    // as one query value.
+    NSMutableCharacterSet *allowed =
+        [NSCharacterSet URLQueryAllowedCharacterSet].mutableCopy;
+    [allowed removeCharactersInString:@":/?&=#+"];
+    NSString *target = [[self fileURLStringForPath:path]
+        stringByAddingPercentEncodingWithAllowedCharacters:allowed];
+
+    [controller handleOpenRequest:
+        [@"x-macdown://open?url=" stringByAppendingString:target]];
+
+    XCTAssertEqual(presenter.errors.count, 1u,
+                   @"the app must refuse a page sent by a link");
+    XCTAssertEqual(presenter.errors.firstObject.code,
+                   MPOpenRequestErrorUnsupportedType);
+    for (NSDocument *document in
+            [NSDocumentController sharedDocumentController].documents)
+    {
+        XCTAssertNotEqualObjects(document.fileURL.path.lastPathComponent,
+                                 @"page.html", @"the page was opened");
+    }
 }
 
 

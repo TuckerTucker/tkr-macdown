@@ -79,7 +79,8 @@
     // (-writableTypesForSaveOperation:, covered in MPDocumentKindTests).
     NSArray *types = [MPDocument writableTypes];
     XCTAssertEqualObjects(types, (@[@"net.daringfireball.markdown",
-                                    @"public.json", @"public.yaml"]));
+                                    @"public.json", @"public.yaml",
+                                    @"public.html"]));
 }
 
 - (void)testWindowNibName

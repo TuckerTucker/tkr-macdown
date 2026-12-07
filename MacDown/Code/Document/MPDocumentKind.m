@@ -31,6 +31,11 @@ static NSString * const kMPMarkdownTypeIdentifier =
     return nil;
 }
 
+- (id<MPPreviewPage>)previewPage
+{
+    return nil;
+}
+
 @end
 
 
@@ -71,6 +76,11 @@ static NSString * const kMPMarkdownTypeIdentifier =
 - (id<MPPreviewBody>)previewBody
 {
     return self;
+}
+
+- (id<MPPreviewPage>)previewPage
+{
+    return nil;
 }
 
 - (NSString *)bodyHTMLForText:(NSString *)text
@@ -121,6 +131,41 @@ static NSString * const kMPMarkdownTypeIdentifier =
 @end
 
 
+@implementation MPHTMLDocumentKind
+
+- (NSString *)typeIdentifier
+{
+    return UTTypeHTML.identifier;
+}
+
+- (BOOL)isMarkdown
+{
+    return NO;
+}
+
+- (id<MPPreviewBody>)previewBody
+{
+    return nil;
+}
+
+- (id<MPPreviewPage>)previewPage
+{
+    return self;
+}
+
+- (NSString *)pageHTMLForText:(NSString *)text
+{
+    return text;
+}
+
+- (BOOL)runsScripts
+{
+    return YES;
+}
+
+@end
+
+
 @interface MPDocumentKindRegistration : NSObject
 @property (strong) UTType *type;
 @property (copy) MPDocumentKindFactory factory;
@@ -163,6 +208,10 @@ static NSString * const kMPMarkdownTypeIdentifier =
                                 reader:[[MPYAMLDataReader alloc] init]
                               treeHTML:[[MPDataTreeHTML alloc] init]
                         stylesheetURLs:stylesheets];
+        }];
+        [registry registerTypeIdentifier:UTTypeHTML.identifier
+                                 factory:^id<MPDocumentKind>{
+            return [[MPHTMLDocumentKind alloc] init];
         }];
     });
     return registry;
@@ -210,6 +259,23 @@ static NSString * const kMPMarkdownTypeIdentifier =
         }
     }
     return [[MPMarkdownDocumentKind alloc] init];
+}
+
+- (NSArray<NSString *> *)typeIdentifiersRunningScripts
+{
+    NSArray *registrations = nil;
+    @synchronized (self) {
+        registrations = [self.registrations copy];
+    }
+    NSMutableArray<NSString *> *identifiers = [NSMutableArray array];
+    for (MPDocumentKindRegistration *registration in registrations)
+    {
+        // Asked of a kind made for the purpose; kinds are cheap and each
+        // document gets its own anyway.
+        if (registration.factory().previewPage.runsScripts)
+            [identifiers addObject:registration.type.identifier];
+    }
+    return identifiers;
 }
 
 @end
